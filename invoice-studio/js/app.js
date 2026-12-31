@@ -1,6 +1,6 @@
-import { createDefaultState, createEmptyItem } from './state.js';
+import { addDaysIsoDate, createDefaultState, createEmptyItem, getTodayIsoDate, incrementDocNumber } from './state.js';
 import { clampPercent, toSafeNonNegative } from './calc.js';
-import { getContrastTextColor, getReadableAccentTextColor } from './format.js';
+import { buildSafePdfTitle, getContrastTextColor, getReadableAccentTextColor } from './format.js';
 import {
   clearDraft,
   exportStateAsJson,
@@ -28,6 +28,7 @@ const labelDocNumber = document.getElementById('label-docNumber');
 const labelDueDate = document.getElementById('label-dueDate');
 
 const btnAddItem = document.getElementById('btn-add-item');
+const btnNextNum = document.getElementById('btn-next-num');
 const btnSample = document.getElementById('btn-sample');
 const btnExport = document.getElementById('btn-export');
 const inputImport = document.getElementById('input-import');
@@ -263,8 +264,31 @@ btnReset.addEventListener('click', () => {
   showBanner('Form reset to a blank draft.');
 });
 
+btnNextNum.addEventListener('click', () => {
+  state.docNumber = incrementDocNumber(state.docNumber, state.docMode);
+  state.issueDate = getTodayIsoDate();
+  state.dueDate = addDaysIsoDate(state.issueDate, 14);
+  setFieldValue('field-docNumber', state.docNumber);
+  setFieldValue('field-issueDate', state.issueDate);
+  setFieldValue('field-dueDate', state.dueDate);
+  renderPreview(previewContainer, state);
+  scheduleSave();
+  showBanner(`Updated document number to ${state.docNumber} and refreshed dates (+14 days).`);
+});
+
 btnPrint.addEventListener('click', () => {
+  const originalTitle = document.title;
+  document.title = buildSafePdfTitle(state.docNumber, state.client.name, state.docMode);
+
+  const restoreTitle = () => {
+    document.title = originalTitle;
+    window.removeEventListener('afterprint', restoreTitle);
+  };
+
+  window.addEventListener('afterprint', restoreTitle);
   window.print();
+  // Fallback for browsers that do not reliably fire afterprint
+  window.setTimeout(restoreTitle, 1000);
 });
 
 bannerClose.addEventListener('click', hideBanner);

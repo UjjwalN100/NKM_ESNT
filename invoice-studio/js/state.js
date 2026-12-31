@@ -13,6 +13,23 @@ export function generateItemId() {
   return `item-${Date.now()}-${itemCounter}`;
 }
 
+/**
+ * Increments the trailing integer in a document number while preserving zero-padding.
+ * Example: 'INV-2027-042' -> 'INV-2027-043', 'EST-009' -> 'EST-010'.
+ */
+export function incrementDocNumber(docNumber, docMode = 'invoice') {
+  const raw = typeof docNumber === 'string' ? docNumber.trim() : '';
+  const match = raw.match(/^(.*?)(\d+)$/);
+  if (match) {
+    const [, prefix, digits] = match;
+    const next = String(Number(digits) + 1).padStart(digits.length, '0');
+    return `${prefix}${next}`;
+  }
+  const fallbackPrefix = docMode === 'estimate' ? 'EST' : 'INV';
+  const year = new Date().getFullYear();
+  return raw ? `${raw}-002` : `${fallbackPrefix}-${year}-001`;
+}
+
 export function getTodayIsoDate() {
   const now = new Date();
   const y = now.getFullYear();

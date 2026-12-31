@@ -61,7 +61,10 @@
           <div class="grid-2">
             <div class="field">
               <label for="field-docNumber" id="label-docNumber">Invoice Number</label>
-              <input type="text" id="field-docNumber" name="docNumber" placeholder="INV-2027-001" />
+              <div class="input-with-btn">
+                <input type="text" id="field-docNumber" name="docNumber" placeholder="INV-2027-001" />
+                <button type="button" id="btn-next-num" class="btn btn-secondary btn-compact" title="Increment document number and update dates">Next #</button>
+              </div>
             </div>
             <div class="field">
               <label for="field-currency">Currency</label>

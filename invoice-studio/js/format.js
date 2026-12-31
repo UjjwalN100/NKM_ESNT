@@ -85,3 +85,20 @@ export function buildSafeFilename(docNumber, docMode) {
     .slice(0, 60);
   return `${cleaned || fallback}.json`;
 }
+
+/**
+ * Builds a clean, filename-safe document title used by browser Print -> Save as PDF.
+ */
+export function buildSafePdfTitle(docNumber, clientName, docMode) {
+  const cleanPart = (val) =>
+    String(val || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+
+  const fallback = docMode === 'estimate' ? 'Estimate' : 'Invoice';
+  const num = cleanPart(docNumber) || fallback;
+  const client = cleanPart(clientName);
+  return client ? `${num}_${client}` : num;
+}
