@@ -1,0 +1,15 @@
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# Future Node/build artifacts (not used in v1)
+node_modules/
+dist/

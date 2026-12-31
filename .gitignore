@@ -1,0 +1,20 @@
+# Secrets & environment files
+.env
+.env.*
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# Build & dependency directories
+node_modules/
+dist/
+build/

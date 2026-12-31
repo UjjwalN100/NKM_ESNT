@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NKM ESNT — Invoice &amp; Estimate Studio</title>
+  <meta
+    name="description"
+    content="Free, privacy-first invoice and estimate generator with live A4 preview, global currencies, Indian GST split, and print-ready PDF export. Zero login, zero uploads."
+  />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/print.css" media="print" />
+</head>
+<body>
+  <header class="topbar no-print" role="banner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">NKM</span>
+      <div class="brand-text">
+        <h1 class="brand-title">Invoice &amp; Estimate Studio</h1>
+        <p class="brand-subtitle">NKM ESNT · Local-first · Zero uploads</p>
+      </div>
+    </div>
+
+    <div class="toolbar-actions" role="toolbar" aria-label="Document actions">
+      <span id="save-status" class="save-status" role="status" aria-live="polite">Ready</span>
+      <button type="button" id="btn-sample" class="btn btn-secondary">Load Sample</button>
+      <button type="button" id="btn-export" class="btn btn-secondary">Export JSON</button>
+      <label class="btn btn-secondary file-btn" for="input-import">
+        Import JSON
+        <input type="file" id="input-import" accept=".json,application/json" hidden />
+      </label>
+      <button type="button" id="btn-reset" class="btn btn-danger-outline">Reset</button>
+      <button type="button" id="btn-print" class="btn btn-primary">Print / Save PDF</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner no-print" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button type="button" id="banner-close" class="banner-close" aria-label="Dismiss notification">&times;</button>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Column: Editor Form -->
+    <section class="editor-panel no-print" aria-label="Document editor">
+      <form id="doc-form" novalidate autocomplete="off">
+        <!-- Document Mode & Metadata -->
+        <fieldset class="card">
+          <legend class="card-title">Document Details</legend>
+
+          <div class="mode-toggle" role="radiogroup" aria-label="Document type">
+            <label class="mode-option">
+              <input type="radio" name="docMode" value="invoice" checked />
+              <span>Invoice</span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="docMode" value="estimate" />
+              <span>Estimate / Quote</span>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-docNumber" id="label-docNumber">Invoice Number</label>
+              <input type="text" id="field-docNumber" name="docNumber" placeholder="INV-2027-001" />
+            </div>
+            <div class="field">
+              <label for="field-currency">Currency</label>
+              <select id="field-currency" name="currency">
+                <option value="USD">USD ($) — US Dollar</option>
+                <option value="INR">INR (₹) — Indian Rupee</option>
+                <option value="EUR">EUR (€) — Euro</option>
+                <option value="GBP">GBP (£) — British Pound</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-issueDate">Issue Date</label>
+              <input type="date" id="field-issueDate" name="issueDate" />
+            </div>
+            <div class="field">
+              <label for="field-dueDate" id="label-dueDate">Due Date</label>
+              <input type="date" id="field-dueDate" name="dueDate" />
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Sender Details -->
+        <fieldset class="card">
+          <legend class="card-title">From (Sender)</legend>
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-sender-name">Name / Business</label>
+              <input type="text" id="field-sender-name" name="sender.name" placeholder="Your Name or Studio" />
+            </div>
+            <div class="field">
+              <label for="field-sender-taxId">Tax / GST ID (optional)</label>
+              <input type="text" id="field-sender-taxId" name="sender.taxId" placeholder="27ABCDE1234F1Z5" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-sender-email">Email</label>
+              <input type="email" id="field-sender-email" name="sender.email" placeholder="you@domain.com" />
+            </div>
+            <div class="field">
+              <label for="field-sender-phone">Phone (optional)</label>
+              <input type="tel" id="field-sender-phone" name="sender.phone" placeholder="+91 98765 43210" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="field-sender-address">Address</label>
+            <textarea id="field-sender-address" name="sender.address" rows="2" placeholder="Street, City, State, PIN / ZIP, Country"></textarea>
+          </div>
+        </fieldset>
+
+        <!-- Client Details -->
+        <fieldset class="card">
+          <legend class="card-title">Bill To (Client)</legend>
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-client-name">Client / Company</label>
+              <input type="text" id="field-client-name" name="client.name" placeholder="Client Name or Company" />
+            </div>
+            <div class="field">
+              <label for="field-client-taxId">Tax / GST ID (optional)</label>
+              <input type="text" id="field-client-taxId" name="client.taxId" placeholder="Optional Tax / GSTIN" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="field-client-email">Email</label>
+              <input type="email" id="field-client-email" name="client.email" placeholder="client@company.com" />
+            </div>
+            <div class="field">
+              <label for="field-client-phone">Phone (optional)</label>
+              <input type="tel" id="field-client-phone" name="client.phone" placeholder="Optional phone" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="field-client-address">Address</label>
+            <textarea id="field-client-address" name="client.address" rows="2" placeholder="Street, City, State, PIN / ZIP, Country"></textarea>
+          </div>
+        </fieldset>
+
+        <!-- Line Items -->
+        <fieldset class="card">
+          <legend class="card-title">Line Items</legend>
+          <div id="items-list" class="items-list" aria-live="polite"></div>
+          <button type="button" id="btn-add-item" class="btn btn-secondary btn-block">+ Add Line Item</button>
+        </fieldset>
+
+        <!-- Discount & Tax -->
+        <fieldset class="card">
+          <legend class="card-title">Discount &amp; Tax</legend>
+          <p class="helper-text">Calculation order: Discount is applied to subtotal before tax.</p>
+
+          <div class="grid-3">
+            <div class="field">
+              <label for="field-discountPercent">Discount (%)</label>
+              <input type="number" id="field-discountPercent" name="discountPercent" min="0" max="100" step="0.01" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="field-taxLabel">Tax Label</label>
+              <input type="text" id="field-taxLabel" name="taxLabel" list="tax-label-options" placeholder="Tax" />
+              <datalist id="tax-label-options">
+                <option value="Tax"></option>
+                <option value="GST"></option>
+                <option value="VAT"></option>
+                <option value="Sales Tax"></option>
+              </datalist>
+            </div>
+            <div class="field">
+              <label for="field-taxPercent">Tax Rate (%)</label>
+              <input type="number" id="field-taxPercent" name="taxPercent" min="0" max="100" step="0.01" placeholder="0" />
+            </div>
+          </div>
+
+          <label class="checkbox-field" for="field-gstSplit">
+            <input type="checkbox" id="field-gstSplit" name="gstSplit" />
+            <span>Split tax into <strong>CGST + SGST (50/50)</strong> for intra-state Indian GST</span>
+          </label>
+        </fieldset>
+
+        <!-- Branding, Payment & Notes -->
+        <fieldset class="card">
+          <legend class="card-title">Branding, Payment &amp; Notes</legend>
+
+          <div class="color-row">
+            <div class="field">
+              <label for="field-accentColor">Accent Color</label>
+              <div class="color-input-wrap">
+                <input type="color" id="field-accentColor" name="accentColor" value="#1e3a8a" />
+                <span id="accent-hex-display" class="mono">#1E3A8A</span>
+              </div>
+            </div>
+            <div class="swatch-group" role="group" aria-label="Preset accent colors">
+              <button type="button" class="swatch" data-color="#1e3a8a" style="background-color:#1e3a8a" aria-label="Royal Blue"></button>
+              <button type="button" class="swatch" data-color="#0f766e" style="background-color:#0f766e" aria-label="Teal"></button>
+              <button type="button" class="swatch" data-color="#334155" style="background-color:#334155" aria-label="Slate"></button>
+              <button type="button" class="swatch" data-color="#7c2d12" style="background-color:#7c2d12" aria-label="Terracotta"></button>
+              <button type="button" class="swatch" data-color="#4c1d95" style="background-color:#4c1d95" aria-label="Violet"></button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="field-paymentDetails">Payment Details (UPI / Bank / PayPal / Wise)</label>
+            <textarea id="field-paymentDetails" name="paymentDetails" rows="3" placeholder="UPI ID, Bank Account / IFSC, SWIFT, PayPal, or Wise link"></textarea>
+          </div>
+
+          <div class="field">
+            <label for="field-notes">Notes &amp; Terms</label>
+            <textarea id="field-notes" name="notes" rows="3" placeholder="Thank you for your business. Payment due within 14 days."></textarea>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+
+    <!-- Right Column: Live A4 Preview -->
+    <section class="preview-panel" aria-label="Live A4 document preview">
+      <div class="preview-toolbar no-print">
+        <span class="preview-label">Live A4 Preview</span>
+        <span class="preview-hint">Ready for browser Print &rarr; Save as PDF</span>
+      </div>
+      <div id="preview-container" class="a4-sheet"></div>
+    </section>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
