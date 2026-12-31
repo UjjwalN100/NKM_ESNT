@@ -66,8 +66,8 @@ body {
   width: 40px;
   height: 40px;
   border-radius: 8px;
-  background-color: var(--accent);
-  color: var(--accent-contrast);
+  background-color: #07080a;
+  color: #f3f5f8;
   font-weight: 800;
   font-size: 12px;
   letter-spacing: 0.04em;
@@ -540,6 +540,21 @@ textarea:focus-visible,
   border-bottom: 3px solid var(--accent);
 }
 
+.doc-sender-wrap {
+  min-width: 0;
+}
+
+.doc-logo {
+  display: block;
+  max-width: 180px;
+  max-height: 64px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left center;
+  margin-bottom: 10px;
+}
+
 .doc-sender-name {
   margin: 0 0 4px;
   font-size: 20px;
@@ -758,6 +773,282 @@ textarea:focus-visible,
   text-align: center;
 }
 
+/* Signature Line on A4 Preview */
+.doc-signature-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 32px;
+}
+
+.doc-signature-box {
+  width: 220px;
+  text-align: right;
+}
+
+.doc-signature-line {
+  border-bottom: 1.5px solid #334155;
+  height: 28px;
+  margin-bottom: 6px;
+}
+
+.doc-signature-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-text);
+  margin: 0 0 2px;
+}
+
+.doc-signature-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0;
+}
+
+.doc-signature-title {
+  font-size: 11.5px;
+  color: #475569;
+  margin: 2px 0 0;
+}
+
+/* Saved Drafts Panel */
+.drafts-card {
+  margin-bottom: 16px;
+}
+
+.drafts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.card-title-inline {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drafts-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.drafts-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+.drafts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drafts-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--text-subtle);
+  text-align: center;
+}
+
+.draft-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background-color: #f8fafc;
+}
+
+.draft-item.is-active {
+  border-color: var(--accent);
+  background-color: #f1f5f9;
+}
+
+.draft-item-info {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.draft-item-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.draft-item-meta {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.draft-mode-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background-color: #07080a;
+  color: #f3f5f8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.draft-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.draft-item-actions .btn {
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+
+/* Logo Upload Controls */
+.logo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-helper {
+  margin: 0;
+}
+
+.logo-thumb-wrap {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border-light);
+  border-radius: 7px;
+  background-color: #f8fafc;
+}
+
+.logo-thumb {
+  max-width: 160px;
+  max-height: 48px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.signature-fields {
+  margin-top: 10px;
+}
+
+/* FAQ Section */
+.faq-section {
+  max-width: 1480px;
+  margin: 12px auto 0;
+  padding: 0 20px 24px;
+}
+
+.faq-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.faq-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.faq-item {
+  padding: 14px 16px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.faq-item summary {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+  list-style: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary::before {
+  content: '+ ';
+  color: var(--text-subtle);
+  font-weight: 800;
+}
+
+.faq-item[open] summary::before {
+  content: '− ';
+}
+
+.faq-item p {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+/* Brand Trust Footer */
+.site-footer {
+  border-top: 1px solid var(--border-light);
+  background-color: var(--bg-card);
+  padding: 16px 20px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-subtle);
+}
+
+.site-footer p {
+  margin: 0;
+}
+
+.site-footer a {
+  color: var(--text-main);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.site-footer a:hover {
+  color: #2563eb;
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .workspace {
@@ -771,6 +1062,10 @@ textarea:focus-visible,
   .a4-sheet {
     min-height: auto;
     padding: 20px;
+  }
+
+  .faq-list {
+    grid-template-columns: 1fr;
   }
 }
 

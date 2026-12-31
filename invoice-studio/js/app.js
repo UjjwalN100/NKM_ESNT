@@ -1,18 +1,39 @@
-import { addDaysIsoDate, createDefaultState, createEmptyItem, getTodayIsoDate, incrementDocNumber } from './state.js';
+import {
+  addDaysIsoDate,
+  createDefaultState,
+  createEmptyItem,
+  getTodayIsoDate,
+  incrementDocNumber,
+  sanitizeLogoDataUrl,
+  sanitizeState,
+} from './state.js';
 import { clampPercent, toSafeNonNegative } from './calc.js';
 import { buildSafePdfTitle, getContrastTextColor, getReadableAccentTextColor } from './format.js';
 import {
   clearDraft,
+  deleteDraftFromList,
+  duplicateDraftInList,
   exportStateAsJson,
   loadDraft,
+  loadDraftsList,
   parseAndValidateImport,
   saveDraft,
+  saveDraftToList,
 } from './storage.js';
+import { processLogoFile } from './logo.js';
 import { getSampleInvoice } from './sample-data.js';
-import { renderLineItemRows, renderPreview, updateEditorLineTotals } from './render.js';
+import {
+  renderDraftsList,
+  renderLineItemRows,
+  renderPreview,
+  updateEditorLineTotals,
+} from './render.js';
 
-const { state: initialState, recovered, hasSavedDraft } = loadDraft();
+const { state: initialState, recovered, hasSavedDraft, migrated } = loadDraft();
+const { drafts: initialDrafts, recovered: draftsRecovered } = loadDraftsList();
+
 let state = initialState;
+let savedDrafts = initialDrafts;
 let saveTimer = null;
 
 // DOM references
@@ -26,6 +47,20 @@ const bannerClose = document.getElementById('banner-close');
 const accentHexDisplay = document.getElementById('accent-hex-display');
 const labelDocNumber = document.getElementById('label-docNumber');
 const labelDueDate = document.getElementById('label-dueDate');
+
+const btnSaveDraft = document.getElementById('btn-save-draft');
+const btnToggleDrafts = document.getElementById('btn-toggle-drafts');
+const draftsPanel = document.getElementById('drafts-panel');
+const draftsList = document.getElementById('drafts-list');
+const draftsCount = document.getElementById('drafts-count');
+
+const inputLogo = document.getElementById('input-logo');
+const btnRemoveLogo = document.getElementById('btn-remove-logo');
+const logoStatus = document.getElementById('logo-status');
+const logoThumbWrap = document.getElementById('logo-thumb-wrap');
+const logoThumb = document.getElementById('logo-thumb');
+
+const signatureFields = document.getElementById('signature-fields');
 
 const btnAddItem = document.getElementById('btn-add-item');
 const btnNextNum = document.getElementById('btn-next-num');
@@ -58,6 +93,26 @@ function syncModeLabels() {
   labelDueDate.textContent = isEstimate ? 'Valid Until' : 'Due Date';
 }
 
+function syncLogoUi() {
+  const safeLogo = sanitizeLogoDataUrl(state.logoDataUrl);
+  if (safeLogo) {
+    logoThumb.src = safeLogo;
+    logoThumbWrap.hidden = false;
+    btnRemoveLogo.hidden = false;
+    const kb = Math.max(1, Math.round((safeLogo.length * 3) / 4 / 1024));
+    logoStatus.textContent = `Logo saved locally (~${kb} KB).`;
+  } else {
+    logoThumb.removeAttribute('src');
+    logoThumbWrap.hidden = true;
+    btnRemoveLogo.hidden = true;
+    logoStatus.textContent = 'Auto-resized locally for fast storage. SVG disabled.';
+  }
+}
+
+function syncSignatureUi() {
+  signatureFields.hidden = !state.showSignature;
+}
+
 function maybeSwapDocPrefix(newMode) {
   const num = state.docNumber || '';
   if (newMode === 'estimate' && /^INV-/i.test(num)) {
@@ -69,12 +124,25 @@ function maybeSwapDocPrefix(newMode) {
   }
 }
 
+function reportSaveResult(result) {
+  if (result.ok) {
+    saveStatus.textContent = 'Saved locally';
+  } else if (result.reason === 'quota') {
+    saveStatus.textContent = 'Storage full';
+    showBanner(
+      'Browser localStorage is full. Delete older saved drafts or remove a logo to free space.',
+      true,
+    );
+  } else {
+    saveStatus.textContent = 'Storage unavailable';
+  }
+}
+
 function scheduleSave() {
   saveStatus.textContent = 'Saving…';
   if (saveTimer) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const ok = saveDraft(state);
-    saveStatus.textContent = ok ? 'Saved locally' : 'Storage unavailable';
+    reportSaveResult(saveDraft(state));
   }, 200);
 }
 
@@ -117,11 +185,75 @@ function syncFormFromState() {
   setFieldValue('field-gstSplit', state.gstSplit);
 
   setFieldValue('field-accentColor', state.accentColor);
+  setFieldValue('field-showSignature', state.showSignature);
+  setFieldValue('field-signatureName', state.signatureName);
+  setFieldValue('field-signatureTitle', state.signatureTitle);
   setFieldValue('field-paymentDetails', state.paymentDetails);
   setFieldValue('field-notes', state.notes);
 
   syncModeLabels();
   applyAccentTheme(state.accentColor);
+  syncLogoUi();
+  syncSignatureUi();
+}
+
+const draftHandlers = {
+  onOpen(id) {
+    const entry = savedDrafts.find((d) => d.id === id);
+    if (!entry) return;
+    state = sanitizeState({ ...entry.doc, draftId: entry.id });
+    renderAll();
+    reportSaveResult(saveDraft(state));
+    showBanner(`Opened saved draft "${state.docNumber}".`);
+  },
+  onDuplicate(id) {
+    const res = duplicateDraftInList(id);
+    if (!res.ok) {
+      if (res.reason === 'quota') {
+        showBanner(
+          'Could not duplicate draft because browser storage is full. Delete old drafts first.',
+          true,
+        );
+      } else {
+        showBanner('Could not duplicate the selected draft.', true);
+      }
+      return;
+    }
+    savedDrafts = res.drafts;
+    state = sanitizeState(res.doc);
+    renderAll();
+    reportSaveResult(saveDraft(state));
+    showBanner(`Duplicated draft as "${state.docNumber}".`);
+  },
+  onDelete(id) {
+    const entry = savedDrafts.find((d) => d.id === id);
+    const label = entry ? `${entry.doc.docNumber} (${entry.doc.client?.name || 'Untitled'})` : 'this draft';
+    if (!window.confirm(`Delete saved draft "${label}"? This cannot be undone.`)) return;
+
+    const res = deleteDraftFromList(id);
+    if (!res.ok) {
+      showBanner('Could not update saved drafts in browser storage.', true);
+      return;
+    }
+    savedDrafts = res.drafts;
+    if (state.draftId === id) {
+      state.draftId = '';
+      reportSaveResult(saveDraft(state));
+    }
+    refreshDraftsUi();
+    showBanner(`Deleted draft "${label}".`);
+  },
+};
+
+function refreshDraftsUi() {
+  draftsCount.textContent = String(savedDrafts.length);
+  renderDraftsList(draftsList, savedDrafts, state.draftId, draftHandlers);
+}
+
+function setDraftsExpanded(expanded) {
+  draftsPanel.hidden = !expanded;
+  btnToggleDrafts.setAttribute('aria-expanded', String(expanded));
+  btnToggleDrafts.textContent = expanded ? 'Hide Drafts' : 'Show Drafts';
 }
 
 const lineItemHandlers = {
@@ -155,6 +287,7 @@ function renderAll() {
   syncFormFromState();
   renderLineItemRows(itemsList, state, lineItemHandlers);
   renderPreview(previewContainer, state);
+  refreshDraftsUi();
 }
 
 function handleFieldUpdate(event) {
@@ -180,6 +313,9 @@ function handleFieldUpdate(event) {
     if (event.type === 'change') target.value = String(state.taxPercent);
   } else if (name === 'gstSplit') {
     state.gstSplit = target.checked;
+  } else if (name === 'showSignature') {
+    state.showSignature = target.checked;
+    syncSignatureUi();
   } else if (name === 'accentColor') {
     state.accentColor = target.value;
     applyAccentTheme(state.accentColor);
@@ -210,6 +346,60 @@ document.querySelectorAll('.swatch').forEach((btn) => {
   });
 });
 
+btnToggleDrafts.addEventListener('click', () => {
+  setDraftsExpanded(draftsPanel.hidden);
+});
+
+btnSaveDraft.addEventListener('click', () => {
+  const res = saveDraftToList(state);
+  if (!res.ok) {
+    if (res.reason === 'quota') {
+      showBanner(
+        'Cannot save draft: browser storage is full. Delete old drafts or remove a logo to free space.',
+        true,
+      );
+    } else {
+      showBanner('Browser localStorage is unavailable in this session.', true);
+    }
+    return;
+  }
+  state.draftId = res.id;
+  savedDrafts = res.drafts;
+  reportSaveResult(saveDraft(state));
+  refreshDraftsUi();
+  setDraftsExpanded(true);
+  showBanner(`Saved "${state.docNumber}" to your local drafts.`);
+});
+
+inputLogo.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  inputLogo.value = '';
+  if (!file) return;
+
+  const result = await processLogoFile(file);
+  if (!result.ok) {
+    showBanner(result.error, true);
+    return;
+  }
+
+  state.logoDataUrl = result.dataUrl;
+  syncLogoUi();
+  renderPreview(previewContainer, state);
+  const saved = saveDraft(state);
+  reportSaveResult(saved);
+  if (saved.ok) {
+    showBanner('Logo added locally and optimized for Print-to-PDF.');
+  }
+});
+
+btnRemoveLogo.addEventListener('click', () => {
+  state.logoDataUrl = '';
+  syncLogoUi();
+  renderPreview(previewContainer, state);
+  reportSaveResult(saveDraft(state));
+  showBanner('Logo removed from this document.');
+});
+
 btnAddItem.addEventListener('click', () => {
   state.items.push(createEmptyItem());
   renderLineItemRows(itemsList, state, lineItemHandlers);
@@ -217,11 +407,24 @@ btnAddItem.addEventListener('click', () => {
   scheduleSave();
 });
 
+btnNextNum.addEventListener('click', () => {
+  state.docNumber = incrementDocNumber(state.docNumber, state.docMode);
+  state.issueDate = getTodayIsoDate();
+  state.dueDate = addDaysIsoDate(state.issueDate, 14);
+  state.draftId = '';
+  setFieldValue('field-docNumber', state.docNumber);
+  setFieldValue('field-issueDate', state.issueDate);
+  setFieldValue('field-dueDate', state.dueDate);
+  renderPreview(previewContainer, state);
+  refreshDraftsUi();
+  scheduleSave();
+  showBanner(`Updated document number to ${state.docNumber} and refreshed dates (+14 days).`);
+});
+
 btnSample.addEventListener('click', () => {
-  state = getSampleInvoice();
+  state = sanitizeState(getSampleInvoice());
   renderAll();
-  saveDraft(state);
-  saveStatus.textContent = 'Saved locally';
+  reportSaveResult(saveDraft(state));
   showBanner('Loaded sample INR invoice with 18% GST split (9% CGST + 9% SGST).');
 });
 
@@ -243,9 +446,9 @@ inputImport.addEventListener('change', async (event) => {
       return;
     }
     state = result.state;
+    state.draftId = '';
     renderAll();
-    saveDraft(state);
-    saveStatus.textContent = 'Saved locally';
+    reportSaveResult(saveDraft(state));
     showBanner(`Imported "${file.name}" successfully.`);
   } catch {
     showBanner('Could not read the selected file.', true);
@@ -254,26 +457,14 @@ inputImport.addEventListener('change', async (event) => {
 
 btnReset.addEventListener('click', () => {
   const confirmed = window.confirm(
-    'Reset the current document and clear your locally saved draft? This cannot be undone.',
+    'Reset the current document editor? (Your Saved Drafts history will stay intact.)',
   );
   if (!confirmed) return;
   clearDraft();
   state = createDefaultState();
   renderAll();
   saveStatus.textContent = 'Ready';
-  showBanner('Form reset to a blank draft.');
-});
-
-btnNextNum.addEventListener('click', () => {
-  state.docNumber = incrementDocNumber(state.docNumber, state.docMode);
-  state.issueDate = getTodayIsoDate();
-  state.dueDate = addDaysIsoDate(state.issueDate, 14);
-  setFieldValue('field-docNumber', state.docNumber);
-  setFieldValue('field-issueDate', state.issueDate);
-  setFieldValue('field-dueDate', state.dueDate);
-  renderPreview(previewContainer, state);
-  scheduleSave();
-  showBanner(`Updated document number to ${state.docNumber} and refreshed dates (+14 days).`);
+  showBanner('Editor reset to a blank draft. Saved drafts history was kept.');
 });
 
 btnPrint.addEventListener('click', () => {
@@ -287,7 +478,6 @@ btnPrint.addEventListener('click', () => {
 
   window.addEventListener('afterprint', restoreTitle);
   window.print();
-  // Fallback for browsers that do not reliably fire afterprint
   window.setTimeout(restoreTitle, 1000);
 });
 
@@ -295,11 +485,14 @@ bannerClose.addEventListener('click', hideBanner);
 
 // Initial render
 renderAll();
-if (recovered) {
+if (recovered || draftsRecovered) {
   showBanner(
-    'Previous local draft looked corrupted and was safely reset to a blank document.',
+    'Some corrupted local data was skipped safely so the app could start cleanly.',
     true,
   );
+} else if (migrated) {
+  saveStatus.textContent = 'Saved locally';
+  showBanner('Upgraded your previous v1 draft smoothly to schema v2.');
 } else if (hasSavedDraft) {
   saveStatus.textContent = 'Saved locally';
 } else {

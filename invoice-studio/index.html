@@ -3,11 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NKM ESNT — Invoice &amp; Estimate Studio</title>
+  <title>NKM ESNT — Free Invoice &amp; Estimate Studio (A4 PDF, No Login)</title>
   <meta
     name="description"
-    content="Free, privacy-first invoice and estimate generator with live A4 preview, global currencies, Indian GST split, and print-ready PDF export. Zero login, zero uploads."
+    content="Free, privacy-first invoice and estimate generator with live A4 preview, global currencies (USD, INR, EUR, GBP), Indian CGST/SGST split, local drafts, logo upload, and crisp PDF export. Zero login, zero uploads."
   />
+  <link rel="canonical" href="https://ujjwaln100.github.io/NKM_ESNT/invoice-studio/" />
+
+  <!-- Favicon (Monochrome NKM Brand Identity) -->
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/favicon.png" />
+  <link rel="apple-touch-icon" href="./assets/favicon.png" />
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="NKM ESNT" />
+  <meta property="og:title" content="NKM ESNT — Invoice &amp; Estimate Studio" />
+  <meta
+    property="og:description"
+    content="Create clean, watermark-free A4 PDF invoices and estimates in under 60 seconds. 100% browser-based with USD/INR/EUR/GBP, Indian CGST/SGST split, local drafts, and logo upload."
+  />
+  <meta property="og:url" content="https://ujjwaln100.github.io/NKM_ESNT/invoice-studio/" />
+  <meta property="og:image" content="https://ujjwaln100.github.io/NKM_ESNT/invoice-studio/assets/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NKM ESNT — Invoice &amp; Estimate Studio" />
+  <meta
+    name="twitter:description"
+    content="Free, privacy-first A4 PDF invoices &amp; estimates. Zero login, zero uploads, zero watermarks."
+  />
+  <meta name="twitter:image" content="https://ujjwaln100.github.io/NKM_ESNT/invoice-studio/assets/og-card.png" />
+
   <link rel="stylesheet" href="./css/styles.css" />
   <link rel="stylesheet" href="./css/print.css" media="print" />
 </head>
@@ -23,6 +52,7 @@
 
     <div class="toolbar-actions" role="toolbar" aria-label="Document actions">
       <span id="save-status" class="save-status" role="status" aria-live="polite">Ready</span>
+      <button type="button" id="btn-save-draft" class="btn btn-secondary">Save Draft</button>
       <button type="button" id="btn-sample" class="btn btn-secondary">Load Sample</button>
       <button type="button" id="btn-export" class="btn btn-secondary">Export JSON</button>
       <label class="btn btn-secondary file-btn" for="input-import">
@@ -42,6 +72,20 @@
   <main class="workspace">
     <!-- Left Column: Editor Form -->
     <section class="editor-panel no-print" aria-label="Document editor">
+      <!-- Saved Drafts History -->
+      <section class="card drafts-card" aria-label="Saved local drafts">
+        <div class="drafts-header">
+          <h2 class="card-title-inline">Saved Drafts <span id="drafts-count" class="drafts-count">0</span></h2>
+          <button type="button" id="btn-toggle-drafts" class="btn btn-secondary btn-compact" aria-expanded="false" aria-controls="drafts-panel">
+            Show Drafts
+          </button>
+        </div>
+        <div id="drafts-panel" class="drafts-panel" hidden>
+          <p class="helper-text">Stored strictly in your browser’s <code>localStorage</code>. Save multiple invoices or estimates and reopen anytime.</p>
+          <div id="drafts-list" class="drafts-list" aria-live="polite"></div>
+        </div>
+      </section>
+
       <form id="doc-form" novalidate autocomplete="off">
         <!-- Document Mode & Metadata -->
         <fieldset class="card">
@@ -186,9 +230,24 @@
           </label>
         </fieldset>
 
-        <!-- Branding, Payment & Notes -->
+        <!-- Branding, Logo, Signature, Payment & Notes -->
         <fieldset class="card">
-          <legend class="card-title">Branding, Payment &amp; Notes</legend>
+          <legend class="card-title">Branding, Signature &amp; Notes</legend>
+
+          <div class="field">
+            <label for="input-logo">Business Logo (optional — PNG, JPEG, or WebP, max 2 MB)</label>
+            <div class="logo-controls">
+              <label class="btn btn-secondary btn-compact file-btn" for="input-logo">
+                Upload Logo
+                <input type="file" id="input-logo" accept="image/png,image/jpeg,image/webp" hidden />
+              </label>
+              <button type="button" id="btn-remove-logo" class="btn btn-danger-outline btn-compact" hidden>Remove Logo</button>
+              <span id="logo-status" class="helper-text inline-helper">Auto-resized locally for fast storage. SVG disabled.</span>
+            </div>
+            <div id="logo-thumb-wrap" class="logo-thumb-wrap" hidden>
+              <img id="logo-thumb" class="logo-thumb" alt="Uploaded business logo preview" />
+            </div>
+          </div>
 
           <div class="color-row">
             <div class="field">
@@ -207,7 +266,23 @@
             </div>
           </div>
 
-          <div class="field">
+          <label class="checkbox-field" for="field-showSignature">
+            <input type="checkbox" id="field-showSignature" name="showSignature" />
+            <span>Include optional <strong>Authorized By / Signature</strong> line on PDF</span>
+          </label>
+
+          <div id="signature-fields" class="grid-2 signature-fields" hidden>
+            <div class="field">
+              <label for="field-signatureName">Authorized By (Name)</label>
+              <input type="text" id="field-signatureName" name="signatureName" placeholder="Alex Morgan" />
+            </div>
+            <div class="field">
+              <label for="field-signatureTitle">Title / Role (optional)</label>
+              <input type="text" id="field-signatureTitle" name="signatureTitle" placeholder="Founder / Director" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top: 12px;">
             <label for="field-paymentDetails">Payment Details (UPI / Bank / PayPal / Wise)</label>
             <textarea id="field-paymentDetails" name="paymentDetails" rows="3" placeholder="UPI ID, Bank Account / IFSC, SWIFT, PayPal, or Wise link"></textarea>
           </div>
@@ -229,6 +304,39 @@
       <div id="preview-container" class="a4-sheet"></div>
     </section>
   </main>
+
+  <!-- Below-the-fold FAQ -->
+  <section class="faq-section no-print" aria-labelledby="faq-heading">
+    <h2 id="faq-heading" class="faq-title">Frequently Asked Questions</h2>
+    <div class="faq-list">
+      <details class="faq-item">
+        <summary>Is my client data private? Where is it stored?</summary>
+        <p>
+          Everything runs 100% locally in your browser. There is no account, no backend server, and no data upload—your active document, saved drafts, and compressed logo live strictly inside your browser’s <code>localStorage</code>. You can export or import JSON backups anytime.
+        </p>
+      </details>
+      <details class="faq-item">
+        <summary>Which currencies and number formats are supported?</summary>
+        <p>
+          <strong>USD ($)</strong>, <strong>INR (₹)</strong> with Indian lakh/crore grouping (e.g. <code>₹1,23,456.78</code>), <strong>EUR (€)</strong>, and <strong>GBP (£)</strong> using the browser’s native <code>Intl.NumberFormat</code> API.
+        </p>
+      </details>
+      <details class="faq-item">
+        <summary>How does the Indian CGST + SGST 50/50 split work?</summary>
+        <p>
+          Enable the <strong>CGST + SGST (50/50)</strong> toggle under Discount &amp; Tax. Calculations use integer minor-unit (paisa/cent) math with discount applied before tax, ensuring <code>CGST + SGST</code> always sums exactly to the total tax shown—even on odd paisa amounts (e.g. <code>5%</code> displays as <code>2.5% CGST</code> + <code>2.5% SGST</code>).
+        </p>
+      </details>
+    </div>
+  </section>
+
+  <!-- Subtle Brand Trust Footer -->
+  <footer class="site-footer no-print" role="contentinfo">
+    <p>
+      Built by <strong>NKM ESNT</strong> · Privacy-first essential tools ·
+      <a href="https://github.com/UjjwalN100/NKM_ESNT/issues" target="_blank" rel="noopener noreferrer">Send Feedback / Report an Issue</a>
+    </p>
+  </footer>
 
   <script type="module" src="./js/app.js"></script>
 </body>

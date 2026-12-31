@@ -17,7 +17,9 @@ Part of **NKM ESNT** (Essential Tools division of NKM).
 - **Dynamic Line Items:** Add, edit, and remove items with automatic line totals and guards against negative, empty, or `NaN` values.
 - **Discount & Tax Order:** Applies discount (%) before tax (%) and rounds cleanly to 2 decimal places.
 - **Custom Branding & Notes:** Accent color picker with automatic contrast adjustment, payment details (UPI / Bank / PayPal / Wise), and notes/terms.
-- **Local-First Persistence:** Auto-saves drafts to `localStorage` under a versioned schema (`schemaVersion: 1`) with graceful recovery if data is missing or corrupted.
+- **Local-First Persistence & Drafts History:** Auto-saves active draft plus multiple saved invoices/estimates in `localStorage` under a versioned schema (`schemaVersion: 2`, auto-migrates v1 drafts) with duplicate, delete, corrupted-entry recovery, and `QuotaExceededError` protection.
+- **Logo Upload & Signature Line:** Client-side **PNG/JPEG/WebP** logo upload (auto-resized via `<canvas>`, SVG blocked for XSS safety) and an optional **Authorized By / Signature** line.
+- **SEO & Social Sharing Ready:** Monochrome NKM favicon, canonical/Open Graph/Twitter Card metadata, accessible below-the-fold FAQ, and feedback link via GitHub Issues (all hidden in print).
 - **Backup & Utilities:** Load sample INR GST invoice, export/import validated JSON backups, and reset with confirmation.
 - **Print-Ready A4 PDF:** Dedicated `@media print` stylesheet (`@page` A4 portrait, clean margins, preserved colors, repeating table headers for multi-page invoices, no UI clutter or watermarks).
 
@@ -46,16 +48,21 @@ Part of **NKM ESNT** (Essential Tools division of NKM).
 ```text
 invoice-studio/
 ├── index.html          # Semantic form & live A4 preview shell
+├── assets/
+│   ├── favicon.svg     # Monochrome NKM vector favicon
+│   ├── favicon.png     # 192×192 PNG / Apple touch icon
+│   └── og-card.png     # 1200×630 Open Graph / Twitter share card
 ├── css/
 │   ├── styles.css      # App layout, theme tokens, responsive split view
 │   └── print.css       # @page A4 & print-only rules
 ├── js/
-│   ├── app.js          # Event wiring, auto-save & toolbar actions
-│   ├── state.js        # schemaVersion: 1, defaults & sanitization
+│   ├── app.js          # Event wiring, auto-save, drafts & toolbar actions
+│   ├── state.js        # schemaVersion: 2, v1 migration & sanitization
 │   ├── calc.js         # Pure integer minor-unit math engine
-│   ├── format.js       # Intl.NumberFormat, dates, contrast helpers
-│   ├── storage.js      # Safe localStorage & JSON import/export
-│   ├── render.js       # Zero-XSS DOM renderer for editor & preview
+│   ├── format.js       # Intl.NumberFormat, dates, contrast, PDF title helpers
+│   ├── storage.js      # Safe localStorage, drafts history & JSON import/export
+│   ├── logo.js         # Local PNG/JPEG/WebP logo validation & canvas compression
+│   ├── render.js       # Zero-XSS DOM renderer for editor, drafts & preview
 │   └── sample-data.js  # Sample INR invoice preset (18% GST split)
 ├── .gitignore
 ├── LICENSE             # MIT

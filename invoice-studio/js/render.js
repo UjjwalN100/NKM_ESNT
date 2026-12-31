@@ -1,5 +1,6 @@
 import { calculateLineTotal, calculateTotals } from './calc.js';
 import { formatCurrency, formatDate, formatPercent } from './format.js';
+import { sanitizeLogoDataUrl } from './state.js';
 
 /**
  * Small Zero-XSS DOM helper. Text nodes are always inserted via document.createTextNode().
@@ -173,9 +174,21 @@ export function renderPreview(container, state) {
   const money = (amount) => formatCurrency(amount, state.currency);
 
   // Header
+  const safeLogoUrl = sanitizeLogoDataUrl(state.logoDataUrl);
+  const logoNode = safeLogoUrl
+    ? el('img', {
+        className: 'doc-logo',
+        attrs: {
+          src: safeLogoUrl,
+          alt: state.sender.name ? `${state.sender.name} logo` : 'Business logo',
+        },
+      })
+    : null;
+
   const senderLines = buildPartyLines(state.sender);
   const header = el('header', { className: 'doc-header' }, [
-    el('div', {}, [
+    el('div', { className: 'doc-sender-wrap' }, [
+      logoNode,
       el('h2', {
         className: state.sender.name ? 'doc-sender-name' : 'doc-sender-name doc-placeholder',
         text: state.sender.name || 'Your Business Name',
@@ -353,12 +366,113 @@ export function renderPreview(container, state) {
       ])
     : null;
 
+  const sigName = (state.signatureName || '').trim();
+  const sigTitle = (state.signatureTitle || '').trim();
+  const signatureBlock =
+    state.showSignature && (sigName || sigTitle)
+      ? el('section', { className: 'doc-signature-wrap' }, [
+          el('div', { className: 'doc-signature-box' }, [
+            el('div', { className: 'doc-signature-line', attrs: { 'aria-hidden': 'true' } }),
+            el('p', { className: 'doc-signature-label', text: 'Authorized By' }),
+            sigName ? el('p', { className: 'doc-signature-name', text: sigName }) : null,
+            sigTitle ? el('p', { className: 'doc-signature-title', text: sigTitle }) : null,
+          ]),
+        ])
+      : null;
+
   const frag = document.createDocumentFragment();
   frag.appendChild(header);
   frag.appendChild(parties);
   frag.appendChild(table);
   frag.appendChild(totalsBlock);
   if (footerGrid) frag.appendChild(footerGrid);
+  if (signatureBlock) frag.appendChild(signatureBlock);
+
+  container.replaceChildren(frag);
+}
+
+function formatShortTimestamp(isoString) {
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(dt);
+}
+
+/**
+ * Renders the saved local drafts list using strictly safe DOM nodes (Zero-XSS).
+ */
+export function renderDraftsList(container, drafts, activeDraftId, handlers) {
+  if (!Array.isArray(drafts) || drafts.length === 0) {
+    const empty = el('p', {
+      className: 'drafts-empty',
+      text: 'No saved drafts yet. Click "Save Draft" in the toolbar to keep a local copy.',
+    });
+    container.replaceChildren(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const entry of drafts) {
+    const doc = entry.doc;
+    const totals = calculateTotals(doc);
+    const isActive = Boolean(activeDraftId && entry.id === activeDraftId);
+    const clientLabel = doc.client?.name?.trim() || 'Untitled Client';
+    const metaParts = [
+      formatCurrency(totals.total, doc.currency),
+      formatShortTimestamp(entry.savedAt),
+    ].filter(Boolean);
+
+    const openBtn = el('button', {
+      className: 'btn btn-secondary',
+      text: 'Open',
+      attrs: { type: 'button', 'aria-label': `Open draft ${doc.docNumber}` },
+    });
+    openBtn.addEventListener('click', () => handlers.onOpen(entry.id));
+
+    const dupBtn = el('button', {
+      className: 'btn btn-secondary',
+      text: 'Duplicate',
+      attrs: { type: 'button', 'aria-label': `Duplicate draft ${doc.docNumber}` },
+    });
+    dupBtn.addEventListener('click', () => handlers.onDuplicate(entry.id));
+
+    const delBtn = el('button', {
+      className: 'btn btn-danger-outline',
+      text: 'Delete',
+      attrs: { type: 'button', 'aria-label': `Delete draft ${doc.docNumber}` },
+    });
+    delBtn.addEventListener('click', () => handlers.onDelete(entry.id));
+
+    const item = el(
+      'div',
+      {
+        className: isActive ? 'draft-item is-active' : 'draft-item',
+        attrs: { 'data-draft-id': entry.id },
+      },
+      [
+        el('div', { className: 'draft-item-info' }, [
+          el('div', {}, [
+            el('p', {
+              className: 'draft-item-title',
+              text: `${doc.docNumber || 'No #'} — ${clientLabel}`,
+            }),
+            el('p', { className: 'draft-item-meta', text: metaParts.join(' · ') }),
+          ]),
+          el('span', {
+            className: 'draft-mode-pill',
+            text: doc.docMode === 'estimate' ? 'EST' : 'INV',
+          }),
+        ]),
+        el('div', { className: 'draft-item-actions' }, [openBtn, dupBtn, delBtn]),
+      ],
+    );
+
+    frag.appendChild(item);
+  }
 
   container.replaceChildren(frag);
 }
