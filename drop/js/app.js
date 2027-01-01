@@ -14,7 +14,7 @@ import {
 } from './security.js';
 import { SignalingClient } from './signaling.js';
 import { TransferEngine } from './transfer.js';
-import { QrScanner } from './scanner.js';
+import { QrScanner, decodeQrFromImageFile } from './scanner.js';
 import {
   createSnippetCard,
   renderQrCode,
@@ -53,6 +53,8 @@ const inputRoomCode = document.getElementById('input-room-code');
 const btnReceiverCancel = document.getElementById('btn-receiver-cancel');
 const btnScanQr = document.getElementById('btn-scan-qr');
 const btnStopQr = document.getElementById('btn-stop-qr');
+const inputQrPhoto = document.getElementById('input-qr-photo');
+const qrInlineError = document.getElementById('qr-inline-error');
 const qrScannerBox = document.getElementById('qr-scanner-box');
 const qrVideo = document.getElementById('qr-video');
 const qrCanvas = document.getElementById('qr-canvas');
@@ -118,6 +120,16 @@ let receivedCounter = 0;
 let receivedEntries = []; // Append-only session list (newest at index 0)
 let latestQueueSnapshot = [];
 const qrScanner = new QrScanner();
+
+function setQrError(message) {
+  if (message) {
+    qrInlineError.textContent = message;
+    qrInlineError.hidden = false;
+  } else {
+    qrInlineError.textContent = '';
+    qrInlineError.hidden = true;
+  }
+}
 
 function stopQrScanner() {
   qrScanner.stop();
@@ -549,18 +561,21 @@ joinForm.addEventListener('submit', (e) => {
 
 btnScanQr.addEventListener('click', async () => {
   hideBanner();
+  setQrError('');
   btnScanQr.hidden = true;
   qrScannerBox.hidden = false;
 
   const started = await qrScanner.start(qrVideo, qrCanvas, {
     onCode(roomCode) {
       stopQrScanner();
+      setQrError('');
       inputRoomCode.value = roomCode;
       showBanner(`Scanned room "${roomCode}". Connecting…`);
       startJoinSession(roomCode);
     },
     onError(message) {
       stopQrScanner();
+      setQrError(message);
       showBanner(message, true);
     },
   });
@@ -570,8 +585,33 @@ btnScanQr.addEventListener('click', async () => {
   }
 });
 
+inputQrPhoto.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  inputQrPhoto.value = '';
+  if (!file) return;
+  hideBanner();
+  setQrError('');
+  try {
+    const roomCode = await decodeQrFromImageFile(file);
+    if (!roomCode) {
+      const msg = 'No valid NKM Drop QR code found in that photo. Try a clearer shot or type the code.';
+      setQrError(msg);
+      showBanner(msg, true);
+      return;
+    }
+    inputRoomCode.value = roomCode;
+    showBanner(`Scanned room "${roomCode}". Connecting…`);
+    startJoinSession(roomCode);
+  } catch {
+    const msg = 'Could not read that photo. Please try again or enter the 6-character code.';
+    setQrError(msg);
+    showBanner(msg, true);
+  }
+});
+
 btnStopQr.addEventListener('click', () => {
   stopQrScanner();
+  setQrError('');
 });
 
 dropZone.addEventListener('click', () => inputFile.click());

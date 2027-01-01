@@ -81,16 +81,32 @@ export class QrScanner {
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
-    } catch (err) {
-      const name = err?.name || '';
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        onError?.('Camera permission was denied. Allow camera access in browser settings or type the code.');
-      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        onError?.('No camera found on this device. Enter the 6-character code instead.');
-      } else {
-        onError?.('Could not open the camera. Enter the 6-character code instead.');
+    } catch (firstErr) {
+      const firstName = firstErr?.name || '';
+      if (firstName === 'NotAllowedError' || firstName === 'PermissionDeniedError') {
+        onError?.(
+          'Camera permission was denied. Allow camera access in browser settings, use "Take QR Photo", or type the code.',
+        );
+        return false;
       }
-      return false;
+      // Fallback for mobile drivers / webviews rejecting facingMode constraints
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } catch (err) {
+        const name = err?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          onError?.(
+            'Camera permission was denied. Allow camera access in browser settings, use "Take QR Photo", or type the code.',
+          );
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          onError?.('No camera found on this device. Enter the 6-character code instead.');
+        } else {
+          onError?.(
+            'Could not open live camera in this browser. Try "Take QR Photo" below or enter the code.',
+          );
+        }
+        return false;
+      }
     }
 
     this.videoEl = videoEl;
@@ -191,4 +207,64 @@ export class QrScanner {
       }
     }
   }
+}
+
+/**
+ * Decodes a QR room code from a static image/photo captured via the native
+ * mobile camera (<input type="file" accept="image/*" capture="environment">).
+ * Works even in mobile webviews that block live getUserMedia streams.
+ */
+export async function decodeQrFromImageFile(file) {
+  if (!file) return '';
+
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read photo.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise((resolve, reject) => {
+    const node = new Image();
+    node.onload = () => resolve(node);
+    node.onerror = () => reject(new Error('Could not decode photo.'));
+    node.src = dataUrl;
+  });
+
+  const maxDim = 1024;
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const w = Math.max(1, Math.round(srcW * scale));
+  const h = Math.max(1, Math.round(srcH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+
+  if (typeof window.jsQR === 'function') {
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const decoded = window.jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    if (decoded?.data) {
+      const room = extractRoomCodeFromQr(decoded.data);
+      if (room) return room;
+    }
+  }
+
+  if (typeof window.BarcodeDetector === 'function') {
+    try {
+      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      const codes = await detector.detect(canvas);
+      for (const c of codes) {
+        const room = extractRoomCodeFromQr(c.rawValue);
+        if (room) return room;
+      }
+    } catch {
+      // Ignore fallback errors.
+    }
+  }
+
+  return '';
 }

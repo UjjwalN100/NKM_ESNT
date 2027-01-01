@@ -125,9 +125,16 @@
       </div>
 
       <div class="join-scan-wrap">
-        <button type="button" id="btn-scan-qr" class="btn btn-primary btn-block">
-          Scan QR Code with Camera
-        </button>
+        <div class="action-row" style="margin-top: 0;">
+          <button type="button" id="btn-scan-qr" class="btn btn-primary btn-block">
+            Scan QR Code with Camera
+          </button>
+          <label class="btn btn-secondary btn-block" for="input-qr-photo" style="cursor: pointer;">
+            Take QR Photo (Native Camera)
+            <input type="file" id="input-qr-photo" accept="image/*" capture="environment" hidden />
+          </label>
+        </div>
+        <p id="qr-inline-error" class="helper-text" style="color: var(--danger);" hidden></p>
         <div id="qr-scanner-box" class="qr-scanner-box" hidden>
           <div class="qr-video-frame">
             <video id="qr-video" class="qr-video" playsinline muted></video>
