@@ -14,6 +14,7 @@ import {
 } from './security.js';
 import { SignalingClient } from './signaling.js';
 import { TransferEngine } from './transfer.js';
+import { QrScanner } from './scanner.js';
 import {
   createSnippetCard,
   renderQrCode,
@@ -50,6 +51,11 @@ const qrFallback = document.getElementById('qr-fallback');
 const joinForm = document.getElementById('join-form');
 const inputRoomCode = document.getElementById('input-room-code');
 const btnReceiverCancel = document.getElementById('btn-receiver-cancel');
+const btnScanQr = document.getElementById('btn-scan-qr');
+const btnStopQr = document.getElementById('btn-stop-qr');
+const qrScannerBox = document.getElementById('qr-scanner-box');
+const qrVideo = document.getElementById('qr-video');
+const qrCanvas = document.getElementById('qr-canvas');
 
 // Connected controls
 const activeRoomCodeEl = document.getElementById('active-room-code');
@@ -111,6 +117,13 @@ let idRetryCount = 0;
 let receivedCounter = 0;
 let receivedEntries = []; // Append-only session list (newest at index 0)
 let latestQueueSnapshot = [];
+const qrScanner = new QrScanner();
+
+function stopQrScanner() {
+  qrScanner.stop();
+  qrScannerBox.hidden = true;
+  btnScanQr.hidden = false;
+}
 
 function showView(viewKey) {
   for (const [key, section] of Object.entries(views)) {
@@ -398,6 +411,7 @@ function showErrorState(message) {
 }
 
 function returnToIdle() {
+  stopQrScanner();
   signaling.destroy();
   transfer.reset();
   revokeAllReceivedUrls();
@@ -434,6 +448,7 @@ function startHostSession(code = generatePairingCode()) {
 }
 
 function startJoinSession(rawCode) {
+  stopQrScanner();
   const code = normalizeRoomCode(rawCode);
   if (code.length < 4) {
     showBanner('Please enter a valid 6-character room code.', true);
@@ -485,7 +500,10 @@ function handleSelectedFiles(fileList) {
   inputFile.value = '';
 }
 
-window.addEventListener('beforeunload', revokeAllReceivedUrls);
+window.addEventListener('beforeunload', () => {
+  stopQrScanner();
+  revokeAllReceivedUrls();
+});
 
 // Event bindings
 btnModeSend.addEventListener('click', () => {
@@ -527,6 +545,33 @@ btnCopyLink.addEventListener('click', async () => {
 joinForm.addEventListener('submit', (e) => {
   e.preventDefault();
   startJoinSession(inputRoomCode.value);
+});
+
+btnScanQr.addEventListener('click', async () => {
+  hideBanner();
+  btnScanQr.hidden = true;
+  qrScannerBox.hidden = false;
+
+  const started = await qrScanner.start(qrVideo, qrCanvas, {
+    onCode(roomCode) {
+      stopQrScanner();
+      inputRoomCode.value = roomCode;
+      showBanner(`Scanned room "${roomCode}". Connecting…`);
+      startJoinSession(roomCode);
+    },
+    onError(message) {
+      stopQrScanner();
+      showBanner(message, true);
+    },
+  });
+
+  if (!started) {
+    stopQrScanner();
+  }
+});
+
+btnStopQr.addEventListener('click', () => {
+  stopQrScanner();
 });
 
 dropZone.addEventListener('click', () => inputFile.click());

@@ -36,9 +36,10 @@
   <link rel="icon" type="image/png" href="./assets/nkm-logo.png" />
   <link rel="stylesheet" href="./css/styles.css" />
 
-  <!-- Pinned lightweight dependencies (PeerJS signaling + qrcode-generator) -->
+  <!-- Pinned lightweight dependencies (PeerJS signaling, qrcode-generator, jsQR scanner) -->
   <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script defer src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
+  <script defer src="https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"></script>
 </head>
 <body>
   <header class="topbar" role="banner">
@@ -123,6 +124,25 @@
         <button type="button" id="btn-receiver-cancel" class="btn btn-ghost btn-compact">Back</button>
       </div>
 
+      <div class="join-scan-wrap">
+        <button type="button" id="btn-scan-qr" class="btn btn-primary btn-block">
+          Scan QR Code with Camera
+        </button>
+        <div id="qr-scanner-box" class="qr-scanner-box" hidden>
+          <div class="qr-video-frame">
+            <video id="qr-video" class="qr-video" playsinline muted></video>
+            <div class="qr-reticle" aria-hidden="true"></div>
+          </div>
+          <canvas id="qr-canvas" hidden></canvas>
+          <p class="tiny-note">Point your camera at the other device’s NKM Drop QR code.</p>
+          <div class="action-row">
+            <button type="button" id="btn-stop-qr" class="btn btn-danger-outline btn-compact btn-block">Stop Camera</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="or-divider"><span>OR ENTER CODE</span></div>
+
       <form id="join-form" novalidate autocomplete="off">
         <div class="field">
           <label for="input-room-code">6-character code</label>
@@ -140,10 +160,10 @@
           />
         </div>
         <div class="action-row">
-          <button type="submit" id="btn-join-submit" class="btn btn-primary btn-block">Connect to Peer</button>
+          <button type="submit" id="btn-join-submit" class="btn btn-secondary btn-block">Connect to Peer</button>
         </div>
       </form>
-      <p class="helper-text">You can also open a sender’s shared link directly to skip typing.</p>
+      <p class="helper-text">Your camera stream stays strictly on your device—nothing is uploaded.</p>
     </section>
 
     <!-- Symmetric Two-Way Connected Workspace -->
