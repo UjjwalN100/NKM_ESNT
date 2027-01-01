@@ -53,10 +53,10 @@ function waitForBufferDrain(dataChannel, isCancelled) {
   });
 }
 
-let queueCounter = 0;
-function nextQueueId() {
-  queueCounter += 1;
-  return `q-${Date.now()}-${queueCounter}`;
+let idCounter = 0;
+function nextTransferId() {
+  idCounter += 1;
+  return `t-${Date.now()}-${idCounter}`;
 }
 
 let batchCounter = 0;
@@ -65,17 +65,27 @@ function nextBatchId() {
   return `b-${Date.now()}-${batchCounter}`;
 }
 
+/**
+ * Safe serialized full-duplex P2P transfer engine.
+ * - Both peers can send and receive files in the same live session.
+ * - Only one active file transfer runs at a time (chunks never collide).
+ * - Every file control message carries a unique transferId; stale messages are ignored.
+ * - Simultaneous file-offer tie-breaker: Room Host goes first; Joiner yields & auto-retries.
+ * - Text/link snippets remain instant and unblocked at all times.
+ */
 export class TransferEngine {
   constructor(signaling, handlers = {}) {
     this.signaling = signaling;
     this.handlers = handlers;
 
+    this.isHost = false;
+
     // Sender sequential queue state
     this.queue = [];
     this.activeSendItem = null;
-    this.processingQueue = false;
     this.sendingActive = false;
     this.cancelledCurrent = false;
+    this.retryTimer = null;
 
     // Receiver state
     this.incomingMeta = null;
@@ -88,13 +98,24 @@ export class TransferEngine {
     this.acceptedBatchRemaining = 0;
   }
 
+  setRole(isHost) {
+    this.isHost = Boolean(isHost);
+  }
+
+  _clearRetryTimer() {
+    if (this.retryTimer) {
+      globalThis.clearTimeout?.(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
   _sendJson(obj) {
     return this.signaling.send(JSON.stringify(obj));
   }
 
   _emitQueue() {
     const snapshot = this.queue.map((item) => ({
-      id: item.id,
+      id: item.transferId,
       name: item.name,
       size: item.size,
       status: item.status,
@@ -103,6 +124,20 @@ export class TransferEngine {
       error: item.error,
     }));
     this.handlers.onQueueUpdate?.(snapshot);
+  }
+
+  _emitDirection() {
+    if (this.activeSendItem) {
+      this.handlers.onDirectionChange?.('sending');
+    } else if (this.incomingMeta) {
+      this.handlers.onDirectionChange?.('receiving');
+    } else {
+      this.handlers.onDirectionChange?.('idle');
+    }
+  }
+
+  isBusyReceiving() {
+    return Boolean(this.incomingMeta);
   }
 
   /**
@@ -118,8 +153,8 @@ export class TransferEngine {
     const batchTotalBytes = valid.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
 
     for (const file of valid) {
-      const entry = {
-        id: nextQueueId(),
+      this.queue.push({
+        transferId: nextTransferId(),
         file,
         name: sanitizeFileName(file.name),
         size: file.size,
@@ -131,19 +166,16 @@ export class TransferEngine {
         batchId,
         batchCount,
         batchTotalBytes,
-      };
-      this.queue.push(entry);
+      });
     }
 
     this._emitQueue();
-    if (!this.processingQueue) {
-      this._processNextInQueue();
-    }
+    this._processNextInQueue();
   }
 
-  removeQueued(id) {
+  removeQueued(transferId) {
     const idx = this.queue.findIndex(
-      (item) => item.id === id && item.status === QUEUE_STATUS.QUEUED,
+      (item) => item.transferId === transferId && item.status === QUEUE_STATUS.QUEUED,
     );
     if (idx === -1) return false;
     this.queue.splice(idx, 1);
@@ -163,59 +195,66 @@ export class TransferEngine {
   }
 
   async _processNextInQueue() {
-    if (this.activeSendItem) return;
+    // Wait politely if we already have an active send OR an active incoming receive.
+    if (this.activeSendItem || this.incomingMeta) return;
 
     const next = this.queue.find((item) => item.status === QUEUE_STATUS.QUEUED);
     if (!next) {
-      this.processingQueue = false;
+      this._emitDirection();
       this.handlers.onQueueIdle?.();
       return;
     }
 
-    this.processingQueue = true;
+    this._clearRetryTimer();
     this.activeSendItem = next;
     this.cancelledCurrent = false;
+    this._emitDirection();
 
     if (next.size > HARD_LIMIT_BYTES) {
-      next.status = QUEUE_STATUS.FAILED;
-      next.error = 'File exceeds 100 MB limit.';
-      this.activeSendItem = null;
+      this._finishActiveSend(QUEUE_STATUS.FAILED, 'File exceeds 100 MB limit.');
+      return;
+    }
+
+    // Reuse precomputed SHA-256 if this item was previously yielded by tie-breaker
+    if (!next.sha256) {
+      next.status = QUEUE_STATUS.HASHING;
+      next.error = '';
       this._emitQueue();
-      this._processNextInQueue();
-      return;
+      this.handlers.onStatus?.(`Hashing "${next.name}" (SHA-256)…`);
+
+      try {
+        const fullBuffer = await next.file.arrayBuffer();
+        next.sha256 = await computeSha256Hex(fullBuffer);
+      } catch (err) {
+        this._finishActiveSend(
+          QUEUE_STATUS.FAILED,
+          err?.message || 'Could not compute SHA-256 hash.',
+        );
+        return;
+      }
+
+      if (this.cancelledCurrent || this.activeSendItem !== next) {
+        return;
+      }
+
+      // If an incoming offer arrived while we were hashing, yield to host tie-breaker
+      if (this.incomingMeta) {
+        next.status = QUEUE_STATUS.QUEUED;
+        next.error = 'Waiting for incoming transfer…';
+        this.activeSendItem = null;
+        this._emitQueue();
+        this._emitDirection();
+        return;
+      }
     }
 
-    next.status = QUEUE_STATUS.HASHING;
-    this._emitQueue();
-    this.handlers.onStatus?.(`Hashing "${next.name}" (SHA-256)…`);
-
-    let sha256 = '';
-    try {
-      const fullBuffer = await next.file.arrayBuffer();
-      sha256 = await computeSha256Hex(fullBuffer);
-    } catch (err) {
-      next.status = QUEUE_STATUS.FAILED;
-      next.error = err?.message || 'Could not compute SHA-256 hash.';
-      next.file = null;
-      this.activeSendItem = null;
-      this._emitQueue();
-      this._processNextInQueue();
-      return;
-    }
-
-    // If cancelled or disconnected while hashing, abort cleanly.
-    if (this.cancelledCurrent || this.activeSendItem !== next) {
-      return;
-    }
-
-    next.sha256 = sha256;
     const meta = {
-      type: 'offer',
-      id: next.id,
+      type: 'file-offer',
+      transferId: next.transferId,
       name: next.name,
       size: next.size,
       mime: next.mime,
-      sha256,
+      sha256: next.sha256,
       batchId: next.batchId,
       batchCount: next.batchCount,
       batchTotalBytes: next.batchTotalBytes,
@@ -228,6 +267,7 @@ export class TransferEngine {
     }
 
     next.status = QUEUE_STATUS.AWAITING_CONSENT;
+    next.error = '';
     this._emitQueue();
     this.handlers.onOfferSent?.(meta);
   }
@@ -242,7 +282,19 @@ export class TransferEngine {
     this.sendingActive = false;
     this.cancelledCurrent = false;
     this._emitQueue();
+    this._emitDirection();
     this._processNextInQueue();
+  }
+
+  _yieldActiveOfferBackToQueue(note = 'Yielded to host — queued') {
+    if (!this.activeSendItem) return;
+    const yielded = this.activeSendItem;
+    yielded.status = QUEUE_STATUS.QUEUED;
+    yielded.error = note;
+    this.activeSendItem = null;
+    this.sendingActive = false;
+    this.cancelledCurrent = false;
+    this._emitQueue();
   }
 
   acceptIncoming() {
@@ -250,7 +302,8 @@ export class TransferEngine {
     this.acceptingIncoming = true;
     this.incomingChunks = [];
     this.incomingBytes = 0;
-    this._sendJson({ type: 'accept' });
+    this._sendJson({ type: 'file-accept', transferId: this.incomingMeta.transferId });
+    this._emitDirection();
     this.handlers.onProgress?.({
       direction: 'receive',
       name: this.incomingMeta.name,
@@ -286,32 +339,39 @@ export class TransferEngine {
 
   declineIncoming() {
     const meta = this.incomingMeta;
-    if (meta?.batchId && meta.batchId === this.acceptedBatchId) {
+    if (!meta) return;
+    if (meta.batchId && meta.batchId === this.acceptedBatchId) {
       this._clearBatchAutoAccept();
     }
-    this._sendJson({ type: 'decline' });
+    this._sendJson({ type: 'file-decline', transferId: meta.transferId });
     this._resetIncoming();
+    this._emitDirection();
+    this._processNextInQueue();
   }
 
   cancelCurrent() {
-    this.cancelledCurrent = true;
-    this.sendingActive = false;
-    this._sendJson({ type: 'cancel' });
-
     if (this.activeSendItem) {
+      const id = this.activeSendItem.transferId;
+      this.cancelledCurrent = true;
+      this.sendingActive = false;
+      this._sendJson({ type: 'cancel', transferId: id });
       this._finishActiveSend(QUEUE_STATUS.CANCELLED, 'Cancelled by sender');
+      this.handlers.onCancelled?.('Active transfer cancelled.');
     } else if (this.incomingMeta) {
+      const id = this.incomingMeta.transferId;
       this._clearBatchAutoAccept();
+      this._sendJson({ type: 'cancel', transferId: id });
       this._resetIncoming();
+      this._emitDirection();
+      this.handlers.onCancelled?.('Active transfer cancelled.');
+      this._processNextInQueue();
     }
-
-    this.handlers.onCancelled?.('Active transfer cancelled.');
   }
 
   handleDisconnect() {
+    this._clearRetryTimer();
     this.cancelledCurrent = true;
     this.sendingActive = false;
-    this.processingQueue = false;
     this._clearBatchAutoAccept();
     this._resetIncoming();
 
@@ -336,6 +396,7 @@ export class TransferEngine {
     }
 
     this._emitQueue();
+    this._emitDirection();
   }
 
   sendText(text) {
@@ -344,7 +405,56 @@ export class TransferEngine {
     return this._sendJson({ type: 'text', text: clean });
   }
 
+  _handleIncomingOffer(msg) {
+    // 1. If we are already receiving another file, ask sender to wait politely.
+    if (this.incomingMeta) {
+      this._sendJson({ type: 'busy', transferId: msg.transferId });
+      return;
+    }
+
+    // 2. Simultaneous-offer tie-breaker:
+    if (this.activeSendItem) {
+      if (this.sendingActive || this.isHost) {
+        // Already streaming binary chunks OR we are the Host -> we keep the turn.
+        this._sendJson({ type: 'busy', transferId: msg.transferId });
+        return;
+      }
+      // Joiner with pre-stream offer yields deterministically to Host's offer.
+      this._yieldActiveOfferBackToQueue('Waiting for peer transfer…');
+    }
+
+    // 3. Enforce 100 MB per-file hard cap even in auto-accept batch mode.
+    if (msg.size > HARD_LIMIT_BYTES) {
+      this._consumeBatchCounter(msg.batchId);
+      this._sendJson({ type: 'file-decline', transferId: msg.transferId });
+      this.handlers.onReceiveComplete?.({
+        meta: msg,
+        blob: null,
+        verified: false,
+        reason: 'Rejected automatically: file exceeds the 100 MB per-file limit.',
+        actualHash: '',
+        expectedHash: msg.sha256,
+      });
+      this._processNextInQueue();
+      return;
+    }
+
+    this.incomingMeta = msg;
+    this._emitDirection();
+
+    if (msg.batchId && msg.batchId === this.acceptedBatchId) {
+      this.handlers.onAutoAcceptOffer?.(msg);
+      this.acceptIncoming();
+    } else {
+      if (this.acceptedBatchId && msg.batchId !== this.acceptedBatchId) {
+        this._clearBatchAutoAccept();
+      }
+      this.handlers.onIncomingOffer?.(msg);
+    }
+  }
+
   handleRawData(data) {
+    // Drop stray binary chunks when not actively accepting an incoming file.
     if (isBinaryChunk(data)) {
       this._handleIncomingChunk(data);
       return;
@@ -362,63 +472,64 @@ export class TransferEngine {
     if (!msg) return;
 
     switch (msg.type) {
-      case 'offer':
-        this._resetIncoming();
-        // Enforce 100 MB per-file hard limit even during auto-accept batch mode
-        if (msg.size > HARD_LIMIT_BYTES) {
-          this._consumeBatchCounter(msg.batchId);
-          this._sendJson({ type: 'decline' });
-          this.handlers.onReceiveComplete?.({
-            meta: msg,
-            blob: null,
-            verified: false,
-            reason: 'Rejected automatically: file exceeds the 100 MB per-file limit.',
-            actualHash: '',
-            expectedHash: msg.sha256,
-          });
-          return;
-        }
-        this.incomingMeta = msg;
-        if (msg.batchId && msg.batchId === this.acceptedBatchId) {
-          this.handlers.onAutoAcceptOffer?.(msg);
-          this.acceptIncoming();
-        } else {
-          // A different batch or standalone file resets any prior batch grant
-          if (this.acceptedBatchId && msg.batchId !== this.acceptedBatchId) {
-            this._clearBatchAutoAccept();
-          }
-          this.handlers.onIncomingOffer?.(msg);
-        }
+      case 'text':
+        // Text snippets are always instant & unblocked.
+        this.handlers.onText?.(msg.text);
         break;
-      case 'accept':
-        if (this.activeSendItem && !this.sendingActive) {
+      case 'file-offer':
+        this._handleIncomingOffer(msg);
+        break;
+      case 'file-accept':
+        // Strict transferId guard: ignore stale/mismatched accept
+        if (
+          this.activeSendItem &&
+          this.activeSendItem.transferId === msg.transferId &&
+          !this.sendingActive
+        ) {
           this._startSendingChunks();
         }
         break;
-      case 'decline':
-        if (this.activeSendItem) {
+      case 'file-decline':
+        if (this.activeSendItem && this.activeSendItem.transferId === msg.transferId) {
           const name = this.activeSendItem.name;
-          this._finishActiveSend(QUEUE_STATUS.DECLINED, 'Declined by receiver');
-          this.handlers.onDeclined?.(`Receiver declined "${name}". Moving to next item.`);
+          this._finishActiveSend(QUEUE_STATUS.DECLINED, 'Declined by peer');
+          this.handlers.onDeclined?.(`Peer declined "${name}". Moving to next queued item.`);
+        }
+        break;
+      case 'busy':
+        if (
+          this.activeSendItem &&
+          this.activeSendItem.transferId === msg.transferId &&
+          !this.sendingActive
+        ) {
+          this._yieldActiveOfferBackToQueue('Peer busy — queued to retry');
+          this._clearRetryTimer();
+          this.retryTimer = globalThis.setTimeout?.(() => {
+            this.retryTimer = null;
+            this._processNextInQueue();
+          }, 1500);
         }
         break;
       case 'cancel':
-        if (this.activeSendItem) {
+        if (this.activeSendItem && this.activeSendItem.transferId === msg.transferId) {
           const name = this.activeSendItem.name;
           this.cancelledCurrent = true;
-          this._finishActiveSend(QUEUE_STATUS.CANCELLED, 'Cancelled by receiver');
-          this.handlers.onCancelled?.(`Receiver cancelled "${name}". Moving to next item.`);
-        } else if (this.incomingMeta) {
+          this._finishActiveSend(QUEUE_STATUS.CANCELLED, 'Cancelled by peer');
+          this.handlers.onCancelled?.(`Peer cancelled "${name}".`);
+        } else if (this.incomingMeta && this.incomingMeta.transferId === msg.transferId) {
           this._consumeBatchCounter(this.incomingMeta.batchId);
           this._resetIncoming();
-          this.handlers.onCancelled?.('Sender cancelled the active transfer.');
+          this._emitDirection();
+          this.handlers.onCancelled?.('Peer cancelled the incoming transfer.');
+          this._processNextInQueue();
         }
+        // Mismatched transferId is silently ignored.
         break;
       case 'done':
-        this._finalizeIncoming(msg);
-        break;
-      case 'text':
-        this.handlers.onText?.(msg.text);
+        if (this.incomingMeta && this.incomingMeta.transferId === msg.transferId) {
+          this._finalizeIncoming(msg);
+        }
+        // Mismatched transferId is silently ignored.
         break;
     }
   }
@@ -431,6 +542,7 @@ export class TransferEngine {
     this.cancelledCurrent = false;
     item.status = QUEUE_STATUS.SENDING;
     this._emitQueue();
+    this._emitDirection();
 
     const dataChannel = this.signaling.getDataChannel();
     let offset = 0;
@@ -464,6 +576,7 @@ export class TransferEngine {
 
       this._sendJson({
         type: 'done',
+        transferId: item.transferId,
         totalBytes: item.size,
         sha256: item.sha256,
       });
@@ -493,7 +606,8 @@ export class TransferEngine {
       const meta = this.incomingMeta;
       this._consumeBatchCounter(meta.batchId);
       this._resetIncoming();
-      this._sendJson({ type: 'cancel' });
+      this._emitDirection();
+      this._sendJson({ type: 'cancel', transferId: meta.transferId });
       this.handlers.onReceiveComplete?.({
         meta,
         blob: null,
@@ -502,6 +616,7 @@ export class TransferEngine {
         actualHash: '',
         expectedHash: meta.sha256,
       });
+      this._processNextInQueue();
       return;
     }
 
@@ -525,19 +640,21 @@ export class TransferEngine {
     const expectedSize = meta.size;
     const expectedHash = doneMsg.sha256 || meta.sha256;
 
-    // Immediately release references on engine state.
+    // Immediately release references on engine state before async hashing.
     this._resetIncoming();
     this._consumeBatchCounter(meta.batchId);
+    this._emitDirection();
 
     if (receivedBytes !== expectedSize || receivedBytes !== doneMsg.totalBytes) {
       this.handlers.onReceiveComplete?.({
         meta,
-        blob: null, // Discard corrupt/truncated data immediately
+        blob: null,
         verified: false,
         reason: `Byte count mismatch (received ${receivedBytes}, expected ${expectedSize}). File discarded.`,
         actualHash: '',
         expectedHash,
       });
+      this._processNextInQueue();
       return;
     }
 
@@ -556,13 +673,14 @@ export class TransferEngine {
         actualHash: '',
         expectedHash,
       });
+      this._processNextInQueue();
       return;
     }
 
     const hashMatches = Boolean(expectedHash && actualHash === expectedHash);
     this.handlers.onReceiveComplete?.({
       meta,
-      blob: hashMatches ? blob : null, // Discard corrupt Blob immediately
+      blob: hashMatches ? blob : null,
       verified: hashMatches,
       reason: hashMatches
         ? 'SHA-256 checksum matches exactly.'
@@ -570,6 +688,9 @@ export class TransferEngine {
       actualHash,
       expectedHash,
     });
+
+    // After receiving completes, automatically flush any queued outgoing files!
+    this._processNextInQueue();
   }
 
   _resetIncoming() {
@@ -580,13 +701,14 @@ export class TransferEngine {
   }
 
   reset() {
+    this._clearRetryTimer();
     this.cancelledCurrent = true;
     this.sendingActive = false;
-    this.processingQueue = false;
     this.activeSendItem = null;
     this.queue = [];
     this._clearBatchAutoAccept();
     this._resetIncoming();
     this._emitQueue();
+    this._emitDirection();
   }
 }

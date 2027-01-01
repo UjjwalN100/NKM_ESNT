@@ -75,12 +75,12 @@
 
       <div class="mode-grid">
         <button type="button" id="btn-mode-send" class="mode-btn mode-btn-primary">
-          <span class="mode-btn-title">Send</span>
-          <span class="mode-btn-sub">Create a pairing code, link &amp; QR</span>
+          <span class="mode-btn-title">Create Room (Show QR)</span>
+          <span class="mode-btn-sub">Start a two-way room &amp; share code, link, or QR</span>
         </button>
         <button type="button" id="btn-mode-receive" class="mode-btn mode-btn-secondary">
-          <span class="mode-btn-title">Receive</span>
-          <span class="mode-btn-sub">Enter a 6-character code to join</span>
+          <span class="mode-btn-title">Join Room</span>
+          <span class="mode-btn-sub">Enter a 6-character room code to pair</span>
         </button>
       </div>
 
@@ -88,9 +88,9 @@
     </section>
 
     <!-- Sender Waiting View -->
-    <section id="view-sender-wait" class="card" aria-label="Sender pairing details" hidden>
+    <section id="view-sender-wait" class="card" aria-label="Room pairing details" hidden>
       <div class="card-head">
-        <h2 class="card-title">Share this code to connect</h2>
+        <h2 class="card-title">Room ready — share to pair</h2>
         <button type="button" id="btn-sender-cancel" class="btn btn-ghost btn-compact">Cancel</button>
       </div>
 
@@ -117,9 +117,9 @@
     </section>
 
     <!-- Receiver Join View -->
-    <section id="view-receiver-join" class="card" aria-label="Join a sender session" hidden>
+    <section id="view-receiver-join" class="card" aria-label="Join a room" hidden>
       <div class="card-head">
-        <h2 class="card-title">Enter pairing code</h2>
+        <h2 class="card-title">Join a room</h2>
         <button type="button" id="btn-receiver-cancel" class="btn btn-ghost btn-compact">Back</button>
       </div>
 
@@ -146,115 +146,117 @@
       <p class="helper-text">You can also open a sender’s shared link directly to skip typing.</p>
     </section>
 
-    <!-- Connected Workspace -->
-    <section id="view-connected" class="card" aria-label="Active P2P session" hidden>
+    <!-- Symmetric Two-Way Connected Workspace -->
+    <section id="view-connected" class="card workspace-card" aria-label="Two-way P2P room" hidden>
       <div class="card-head">
         <div>
-          <h2 class="card-title">Peer Connected</h2>
-          <p class="card-sub">Room <span id="active-room-code" class="mono">------</span> · Direct DTLS channel active</p>
+          <h2 class="card-title">Two-Way Room Connected</h2>
+          <p class="card-sub">
+            Room <span id="active-room-code" class="mono">------</span> · Both devices can send &amp; receive
+            <span id="direction-pill" class="direction-pill" hidden></span>
+          </p>
         </div>
         <button type="button" id="btn-disconnect" class="btn btn-danger-outline btn-compact">Disconnect</button>
       </div>
 
-      <!-- Tab Switcher: File vs Text Snippet -->
-      <div class="subtabs" role="tablist" aria-label="Drop type">
-        <button type="button" id="tab-file" class="subtab is-active" role="tab" aria-selected="true" aria-controls="panel-file">
-          File Drop
-        </button>
-        <button type="button" id="tab-text" class="subtab" role="tab" aria-selected="false" aria-controls="panel-text">
-          Text / Link
-        </button>
-      </div>
-
-      <!-- File Panel -->
-      <div id="panel-file" role="tabpanel" aria-labelledby="tab-file">
-        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop one or more files to send">
-          <p class="drop-zone-title">Drag &amp; drop files here</p>
-          <p class="drop-zone-sub">or click to browse · multiple files supported (up to 100 MB each, warning at 50 MB)</p>
-          <input type="file" id="input-file" multiple hidden />
+      <!-- Active Transfer Progress (shared indicator for active send or receive) -->
+      <div id="transfer-progress-box" class="inline-card transfer-banner" hidden>
+        <div class="progress-head">
+          <span id="transfer-label" class="progress-label">Preparing…</span>
+          <span id="transfer-percent" class="mono">0%</span>
         </div>
-
-        <!-- 50 MB Soft Warning Confirmation -->
-        <div id="size-warning-box" class="inline-card inline-card-warn" hidden>
-          <p id="size-warning-text" class="inline-card-title"></p>
-          <p class="helper-text">Large files stay in browser memory during transfer and may slow down mobile tabs.</p>
-          <div class="action-row">
-            <button type="button" id="btn-warn-proceed" class="btn btn-primary btn-compact">Add to Queue</button>
-            <button type="button" id="btn-warn-cancel" class="btn btn-secondary btn-compact">Skip Large File(s)</button>
-          </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
+          <div id="progress-fill" class="progress-fill"></div>
         </div>
-
-        <!-- Incoming File Consent Prompt (Receiver) -->
-        <div id="incoming-consent-box" class="inline-card" hidden>
-          <span class="eyebrow">Incoming File</span>
-          <p id="incoming-file-name" class="file-name-display"></p>
-          <p id="incoming-file-meta" class="helper-text"></p>
-          <p class="tiny-note">Only accept files from someone you trust. Files are never auto-opened.</p>
-          <div class="action-row">
-            <button type="button" id="btn-accept-file" class="btn btn-primary">Accept &amp; Receive</button>
-            <button type="button" id="btn-accept-batch" class="btn btn-secondary" hidden>Accept all from this batch</button>
-            <button type="button" id="btn-decline-file" class="btn btn-danger-outline">Decline</button>
-          </div>
+        <div class="progress-meta">
+          <span id="transfer-bytes" class="mono">0 B / 0 B</span>
+          <span class="tiny-note">Keep both tabs open</span>
         </div>
-
-        <!-- Active Transfer Progress -->
-        <div id="transfer-progress-box" class="inline-card" hidden>
-          <div class="progress-head">
-            <span id="transfer-label" class="progress-label">Preparing…</span>
-            <span id="transfer-percent" class="mono">0%</span>
-          </div>
-          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
-            <div id="progress-fill" class="progress-fill"></div>
-          </div>
-          <div class="progress-meta">
-            <span id="transfer-bytes" class="mono">0 B / 0 B</span>
-            <span class="tiny-note">Keep this tab open</span>
-          </div>
-          <div class="action-row">
-            <button type="button" id="btn-cancel-transfer" class="btn btn-danger-outline btn-compact">Cancel Active File</button>
-          </div>
-        </div>
-
-        <!-- Sender Multi-File Queue -->
-        <div id="send-queue-wrap" class="list-section" hidden>
-          <div class="list-section-head">
-            <h3 class="section-label">Send Queue <span id="send-queue-count" class="count-pill">0</span></h3>
-            <button type="button" id="btn-clear-finished-queue" class="btn btn-ghost btn-compact">Clear Completed</button>
-          </div>
-          <div id="send-queue-list" class="file-list" aria-live="polite"></div>
-        </div>
-
-        <!-- Mobile RAM Guard Warning (>150 MB unsaved received blobs) -->
-        <div id="ram-warning-box" class="inline-card inline-card-warn" hidden>
-          <p id="ram-warning-text" class="inline-card-title"></p>
-          <p class="helper-text">Save and dismiss older received files to free memory and keep mobile browser tabs stable.</p>
-        </div>
-
-        <!-- Received Files Session List (Append-Only) -->
-        <div id="received-wrap" class="list-section" hidden>
-          <div class="list-section-head">
-            <h3 class="section-label">Received Files <span id="received-count" class="count-pill">0</span></h3>
-            <button type="button" id="btn-clear-received" class="btn btn-danger-outline btn-compact">Clear All</button>
-          </div>
-          <div id="received-list" class="file-list" aria-live="polite"></div>
+        <div class="action-row">
+          <button type="button" id="btn-cancel-transfer" class="btn btn-danger-outline btn-compact">Cancel Active File</button>
         </div>
       </div>
 
-      <!-- Text / Link Snippet Panel -->
-      <div id="panel-text" role="tabpanel" aria-labelledby="tab-text" hidden>
-        <form id="text-form" novalidate>
-          <div class="field">
-            <label for="input-snippet">Send a text note or link (http/https)</label>
-            <textarea id="input-snippet" rows="3" maxlength="8000" placeholder="Paste a link, code snippet, or short message…"></textarea>
-          </div>
-          <div class="action-row">
-            <button type="submit" id="btn-send-text" class="btn btn-primary">Send Text</button>
-          </div>
-        </form>
+      <div class="duplex-grid">
+        <!-- Column 1: SEND (Files + Queue + Text/Link Snippets) -->
+        <div class="duplex-col" aria-label="Send panel">
+          <h3 class="duplex-heading">Send</h3>
 
-        <div id="snippets-wrap" class="snippets-wrap" hidden>
-          <h3 class="section-label">Session Messages</h3>
-          <div id="snippets-list" class="snippets-list" aria-live="polite"></div>
+          <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop one or more files to send">
+            <p class="drop-zone-title">Drag &amp; drop files here</p>
+            <p class="drop-zone-sub">or click to browse · multiple files (up to 100 MB each, warning at 50 MB)</p>
+            <input type="file" id="input-file" multiple hidden />
+          </div>
+
+          <!-- 50 MB Soft Warning Confirmation -->
+          <div id="size-warning-box" class="inline-card inline-card-warn" hidden>
+            <p id="size-warning-text" class="inline-card-title"></p>
+            <p class="helper-text">Large files stay in browser memory during transfer and may slow down mobile tabs.</p>
+            <div class="action-row">
+              <button type="button" id="btn-warn-proceed" class="btn btn-primary btn-compact">Add to Queue</button>
+              <button type="button" id="btn-warn-cancel" class="btn btn-secondary btn-compact">Skip Large File(s)</button>
+            </div>
+          </div>
+
+          <!-- Sender Multi-File Queue -->
+          <div id="send-queue-wrap" class="list-section" hidden>
+            <div class="list-section-head">
+              <h4 class="section-label">Send Queue <span id="send-queue-count" class="count-pill">0</span></h4>
+              <button type="button" id="btn-clear-finished-queue" class="btn btn-ghost btn-compact">Clear Completed</button>
+            </div>
+            <div id="send-queue-list" class="file-list" aria-live="polite"></div>
+          </div>
+
+          <!-- Instant Text / Link Snippet Composer (never blocked by file transfers) -->
+          <form id="text-form" class="snippet-form" novalidate>
+            <div class="field">
+              <label for="input-snippet">Send a text note or link (http/https) — instant</label>
+              <textarea id="input-snippet" rows="2" maxlength="8000" placeholder="Paste a link, code snippet, or quick message…"></textarea>
+            </div>
+            <div class="action-row">
+              <button type="submit" id="btn-send-text" class="btn btn-primary btn-compact">Send Text</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Column 2: INCOMING & RECEIVED -->
+        <div class="duplex-col" aria-label="Incoming and received panel">
+          <h3 class="duplex-heading">Incoming &amp; Received</h3>
+
+          <!-- Incoming File Consent Prompt -->
+          <div id="incoming-consent-box" class="inline-card consent-card" hidden>
+            <span class="eyebrow">Incoming File</span>
+            <p id="incoming-file-name" class="file-name-display"></p>
+            <p id="incoming-file-meta" class="helper-text"></p>
+            <p class="tiny-note">Only accept files from someone you trust. Files are never auto-opened.</p>
+            <div class="action-row">
+              <button type="button" id="btn-accept-file" class="btn btn-primary btn-compact">Accept &amp; Receive</button>
+              <button type="button" id="btn-accept-batch" class="btn btn-secondary btn-compact" hidden>Accept all from this batch</button>
+              <button type="button" id="btn-decline-file" class="btn btn-danger-outline btn-compact">Decline</button>
+            </div>
+          </div>
+
+          <!-- Mobile RAM Guard Warning (>150 MB unsaved received blobs) -->
+          <div id="ram-warning-box" class="inline-card inline-card-warn" hidden>
+            <p id="ram-warning-text" class="inline-card-title"></p>
+            <p class="helper-text">Save and dismiss older received files to free memory and keep mobile tabs stable.</p>
+          </div>
+
+          <!-- Received Files Session List (Append-Only) -->
+          <div id="received-wrap" class="list-section-flush">
+            <div class="list-section-head">
+              <h4 class="section-label">Received Files <span id="received-count" class="count-pill">0</span></h4>
+              <button type="button" id="btn-clear-received" class="btn btn-danger-outline btn-compact" hidden>Clear All</button>
+            </div>
+            <p id="received-empty" class="empty-note">Incoming files accepted from your peer will appear here.</p>
+            <div id="received-list" class="file-list" aria-live="polite"></div>
+          </div>
+
+          <!-- Session Text / Link Messages -->
+          <div id="snippets-wrap" class="snippets-wrap" hidden>
+            <h4 class="section-label">Session Messages</h4>
+            <div id="snippets-list" class="snippets-list" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </section>

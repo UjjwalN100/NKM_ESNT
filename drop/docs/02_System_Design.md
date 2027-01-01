@@ -5,7 +5,7 @@
 | **Project Name** | NKM Drop |
 | **Document ID** | `NKM-DROP-SDD-001` |
 | **SDLC Phase** | Phase 2: System Design |
-| **Version / Status** | v1.1 — Includes multi-file sequential queue & batch consent |
+| **Version / Status** | v1.2 — Bidirectional two-way rooms with `transferId` & tie-breaker |
 | **Related Document** | [`01_SRS.md`](./01_SRS.md) |
 | **Date** | 2027-01-01 |
 
@@ -188,6 +188,7 @@ Monochrome NKM visual identity (`#07080A` dark surface / `#F3F5F8` crisp foregro
 | **Oversized file selected** | `file.size > MAX_FILE_SIZE` | Block before sending and display clear size limit guidance (`100 MB` hard cap; `50 MB` soft warning). |
 | **Multi-file queue & batch consent (v1.1)** | Sequential sender queue (`QUEUED → HASHING → AWAITING_CONSENT → SENDING → SENT / DECLINED / FAILED / CANCELLED`) | Dropping files mid-transfer appends to queue. Decline/SHA-256 failure advances to next queued file; peer disconnect marks remaining items `FAILED`. Optional receiver **Accept all from this batch** carries `batchId` + `batchCount` + `batchTotalBytes`, auto-resets after batch completion, and still enforces the `100 MB` per-file hard limit. |
 | **Mobile RAM guard (v1.1)** | Total unsaved verified Blob bytes `>= 150 MB` | Show non-blocking memory warning reminding the receiver to save & dismiss older entries. `URL.revokeObjectURL()` fires on `Dismiss`, `Clear All`, session reset, and `beforeunload`. |
+| **Bidirectional full-duplex serialization (v1.2)** | Unique `transferId` on every `file-offer`, `file-accept`, `file-decline`, `cancel`, `done`, and `busy` message | Only one active file transfer runs at a time so binary chunks never collide. Mismatched/stale `transferId` messages and stray chunks are ignored. Simultaneous offers resolve deterministically: **room host goes first**; joiner politely yields back to `Queued` and auto-sends once the host transfer finishes. Text/link snippets remain instant and unblocked during file transfers. |
 | **Malformed control message** | `try/catch` around `JSON.parse` + schema check | Ignore unsafe packet cleanly; log minimal non-PII diagnostic warning. |
 
 ---

@@ -4,6 +4,7 @@ import { MAX_SNIPPET_LENGTH, ROOM_CODE_LENGTH } from './state.js';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const MIME_SAFE_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$/;
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export function generatePairingCode(length = ROOM_CODE_LENGTH) {
   const bytes = new Uint8Array(length);
@@ -40,6 +41,11 @@ export function sanitizeFileName(raw) {
 export function sanitizeMimeType(raw) {
   const s = String(raw || '').trim();
   return MIME_SAFE_RE.test(s) ? s.slice(0, 100) : 'application/octet-stream';
+}
+
+function sanitizeId(raw) {
+  const s = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return SAFE_ID_RE.test(s) ? s : '';
 }
 
 export function formatBytes(bytes) {
@@ -102,22 +108,22 @@ export function buildPairingUrl(roomCode, locationObj = globalThis.location) {
 }
 
 /**
- * Validates incoming control messages received over WebRTC DataChannel.
+ * Validates incoming bidirectional control messages over WebRTC DataChannel.
+ * Every file control message must carry a valid transferId.
  */
 export function validateControlMessage(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const type = raw.type;
 
   switch (type) {
-    case 'offer': {
+    case 'file-offer': {
+      const transferId = sanitizeId(raw.transferId);
       const size = Number(raw.size);
-      if (!Number.isFinite(size) || size < 0) return null;
+      if (!transferId || !Number.isFinite(size) || size < 0) return null;
+
       const sha256 =
         typeof raw.sha256 === 'string' && SHA256_HEX_RE.test(raw.sha256) ? raw.sha256 : '';
-      const batchId =
-        typeof raw.batchId === 'string'
-          ? raw.batchId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
-          : '';
+      const batchId = sanitizeId(raw.batchId);
       const rawBatchCount = Number(raw.batchCount);
       const batchCount =
         batchId && Number.isInteger(rawBatchCount) && rawBatchCount > 0 ? rawBatchCount : 1;
@@ -126,9 +132,10 @@ export function validateControlMessage(raw) {
         batchId && Number.isFinite(rawBatchTotalBytes) && rawBatchTotalBytes >= 0
           ? Math.floor(rawBatchTotalBytes)
           : Math.floor(size);
+
       return {
-        type: 'offer',
-        id: String(raw.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+        type: 'file-offer',
+        transferId,
         name: sanitizeFileName(raw.name),
         size: Math.floor(size),
         mime: sanitizeMimeType(raw.mime),
@@ -138,17 +145,23 @@ export function validateControlMessage(raw) {
         batchTotalBytes,
       };
     }
-    case 'accept':
-    case 'decline':
+    case 'file-accept':
+    case 'file-decline':
     case 'cancel':
-      return { type };
+    case 'busy': {
+      const transferId = sanitizeId(raw.transferId);
+      if (!transferId) return null;
+      return { type, transferId };
+    }
     case 'done': {
+      const transferId = sanitizeId(raw.transferId);
       const totalBytes = Number(raw.totalBytes);
-      if (!Number.isFinite(totalBytes) || totalBytes < 0) return null;
+      if (!transferId || !Number.isFinite(totalBytes) || totalBytes < 0) return null;
       const sha256 =
         typeof raw.sha256 === 'string' && SHA256_HEX_RE.test(raw.sha256) ? raw.sha256 : '';
       return {
         type: 'done',
+        transferId,
         totalBytes: Math.floor(totalBytes),
         sha256,
       };

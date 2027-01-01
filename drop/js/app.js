@@ -53,11 +53,8 @@ const btnReceiverCancel = document.getElementById('btn-receiver-cancel');
 
 // Connected controls
 const activeRoomCodeEl = document.getElementById('active-room-code');
+const directionPill = document.getElementById('direction-pill');
 const btnDisconnect = document.getElementById('btn-disconnect');
-const tabFile = document.getElementById('tab-file');
-const tabText = document.getElementById('tab-text');
-const panelFile = document.getElementById('panel-file');
-const panelText = document.getElementById('panel-text');
 
 // File transfer controls
 const dropZone = document.getElementById('drop-zone');
@@ -91,8 +88,8 @@ const btnClearFinishedQueue = document.getElementById('btn-clear-finished-queue'
 const ramWarningBox = document.getElementById('ram-warning-box');
 const ramWarningText = document.getElementById('ram-warning-text');
 
-const receivedWrap = document.getElementById('received-wrap');
 const receivedCount = document.getElementById('received-count');
+const receivedEmpty = document.getElementById('received-empty');
 const receivedList = document.getElementById('received-list');
 const btnClearReceived = document.getElementById('btn-clear-received');
 
@@ -124,6 +121,19 @@ function showView(viewKey) {
 function setStatus(kind, label) {
   statusBadge.className = `status-badge status-${kind}`;
   statusText.textContent = label;
+}
+
+function setDirectionIndicator(direction) {
+  if (direction === 'sending') {
+    directionPill.textContent = 'Sending…';
+    directionPill.hidden = false;
+  } else if (direction === 'receiving') {
+    directionPill.textContent = 'Receiving…';
+    directionPill.hidden = false;
+  } else {
+    directionPill.textContent = '';
+    directionPill.hidden = true;
+  }
 }
 
 function showBanner(msg, isError = false) {
@@ -159,8 +169,11 @@ function updateRamWarning() {
 }
 
 function refreshReceivedUi() {
-  receivedCount.textContent = String(receivedEntries.length);
-  receivedWrap.hidden = receivedEntries.length === 0;
+  const count = receivedEntries.length;
+  receivedCount.textContent = String(count);
+  receivedEmpty.hidden = count > 0;
+  btnClearReceived.hidden = count === 0;
+
   renderReceivedList(receivedList, receivedEntries, {
     onSave(id) {
       const entry = receivedEntries.find((item) => item.id === id);
@@ -201,16 +214,7 @@ function hideActiveTransferWidgets() {
   progressFill.style.width = '0%';
   progressBarWrap.setAttribute('aria-valuenow', '0');
   transferPercent.textContent = '0%';
-}
-
-function switchSubtab(tab) {
-  const isFile = tab === 'file';
-  tabFile.classList.toggle('is-active', isFile);
-  tabFile.setAttribute('aria-selected', String(isFile));
-  tabText.classList.toggle('is-active', !isFile);
-  tabText.setAttribute('aria-selected', String(!isFile));
-  panelFile.hidden = !isFile;
-  panelText.hidden = isFile;
+  setDirectionIndicator('idle');
 }
 
 function showProgress(direction, name, bytes, total) {
@@ -252,7 +256,7 @@ function appendSnippet(direction, text) {
   snippetsList.prepend(card);
 }
 
-// Create isolated signaling + transfer engine
+// Create isolated signaling + bidirectional transfer engine
 let transfer = null;
 
 const signaling = new SignalingClient({
@@ -279,7 +283,6 @@ const signaling = new SignalingClient({
     hideActiveTransferWidgets();
     sizeWarningBox.hidden = true;
     pendingWarningFiles = [];
-    switchSubtab('file');
     showView(VIEW_STATE.CONNECTED);
   },
   onData(data) {
@@ -301,23 +304,27 @@ transfer = new TransferEngine(signaling, {
   onStatus(msg) {
     showBanner(msg);
   },
+  onDirectionChange(direction) {
+    setDirectionIndicator(direction);
+  },
   onQueueUpdate(snapshot) {
     refreshQueueUi(snapshot);
   },
   onQueueIdle() {
-    transferProgressBox.hidden = true;
+    if (!transfer.isBusyReceiving()) {
+      transferProgressBox.hidden = true;
+    }
   },
   onOfferSent(meta) {
     hideBanner();
     transferProgressBox.hidden = false;
-    transferLabel.textContent = `Waiting for receiver to accept "${meta.name}"…`;
+    transferLabel.textContent = `Waiting for peer to accept "${meta.name}"…`;
     transferPercent.textContent = '0%';
     progressFill.style.width = '0%';
     progressBarWrap.setAttribute('aria-valuenow', '0');
     transferBytes.textContent = `0 B / ${formatBytes(meta.size)}`;
   },
   onIncomingOffer(meta) {
-    switchSubtab('file');
     transferProgressBox.hidden = true;
     incomingFileName.textContent = meta.name;
     incomingFileMeta.textContent = `${formatBytes(meta.size)} · ${meta.mime}`;
@@ -333,7 +340,6 @@ transfer = new TransferEngine(signaling, {
     showBanner(`Incoming file offer: "${meta.name}" (${formatBytes(meta.size)}).`);
   },
   onAutoAcceptOffer(meta) {
-    switchSubtab('file');
     showBanner(`Auto-accepted "${meta.name}" (${formatBytes(meta.size)}) from batch.`);
   },
   onProgress({ direction, name, bytes, total }) {
@@ -378,9 +384,7 @@ transfer = new TransferEngine(signaling, {
   },
   onText(text) {
     appendSnippet('Received', text);
-    if (panelText.hidden) {
-      showBanner('New text / link snippet received. Open the "Text / Link" tab to view.');
-    }
+    showBanner('New text / link snippet received.');
   },
   onError(msg) {
     showBanner(msg, true);
@@ -420,21 +424,23 @@ function startHostSession(code = generatePairingCode()) {
     );
   }
   activeRoomCode = code;
+  transfer.setRole(true);
   setStatus('connecting', 'Starting…');
   try {
     signaling.host(code);
   } catch (err) {
-    showErrorState(err?.message || 'Could not start a hosting session.');
+    showErrorState(err?.message || 'Could not start a room.');
   }
 }
 
 function startJoinSession(rawCode) {
   const code = normalizeRoomCode(rawCode);
   if (code.length < 4) {
-    showBanner('Please enter a valid 6-character pairing code.', true);
+    showBanner('Please enter a valid 6-character room code.', true);
     return;
   }
   activeRoomCode = code;
+  transfer.setRole(false);
   setStatus('connecting', 'Connecting…');
   try {
     signaling.join(code);
@@ -443,12 +449,6 @@ function startJoinSession(rawCode) {
   }
 }
 
-/**
- * Handles one or more selected/dropped files safely:
- * - Rejects >100 MB per file immediately
- * - Holds 50-100 MB files for explicit non-blocking confirmation
- * - Immediately appends <=50 MB files to the live send queue
- */
 function handleSelectedFiles(fileList) {
   const files = Array.from(fileList || []).filter(Boolean);
   if (files.length === 0) return;
@@ -485,7 +485,6 @@ function handleSelectedFiles(fileList) {
   inputFile.value = '';
 }
 
-// Cleanup any lingering Object URLs when tab closes
 window.addEventListener('beforeunload', revokeAllReceivedUrls);
 
 // Event bindings
@@ -510,7 +509,7 @@ bannerClose.addEventListener('click', hideBanner);
 btnCopyCode.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(activeRoomCode);
-    showBanner(`Copied pairing code "${activeRoomCode}".`);
+    showBanner(`Copied room code "${activeRoomCode}".`);
   } catch {
     showBanner('Could not copy automatically — select the code manually.', true);
   }
@@ -519,7 +518,7 @@ btnCopyCode.addEventListener('click', async () => {
 btnCopyLink.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(pairingUrl);
-    showBanner('Copied shareable pairing link.');
+    showBanner('Copied shareable room link.');
   } catch {
     showBanner('Could not copy automatically — copy the URL from the browser bar.', true);
   }
@@ -530,10 +529,6 @@ joinForm.addEventListener('submit', (e) => {
   startJoinSession(inputRoomCode.value);
 });
 
-tabFile.addEventListener('click', () => switchSubtab('file'));
-tabText.addEventListener('click', () => switchSubtab('text'));
-
-// Drag & Drop / Multi-file Picker
 dropZone.addEventListener('click', () => inputFile.click());
 dropZone.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') {
@@ -597,7 +592,11 @@ btnClearFinishedQueue.addEventListener('click', () => {
 
 btnClearReceived.addEventListener('click', () => {
   if (receivedEntries.length === 0) return;
-  if (!window.confirm('Clear all received files from this session list? Make sure you saved any files you need.')) {
+  if (
+    !window.confirm(
+      'Clear all received files from this session list? Make sure you saved any files you need.',
+    )
+  ) {
     return;
   }
   revokeAllReceivedUrls();

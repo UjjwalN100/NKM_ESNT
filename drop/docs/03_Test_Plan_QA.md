@@ -46,6 +46,9 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-18` | **Batch Accept & Auto-Reset (v1.1)** | Send a 3-file batch → Receiver clicks **Accept all 3 files (size)**. Then send a new standalone file. | First 3 files auto-accept sequentially (still enforcing `100 MB` per-file limit). Next standalone file prompts for consent again. | [ ] |
 | `QA-19` | **Received Files List & Dismiss Cleanup (v1.1)** | Receive 2+ files, click **Dismiss** on one, then **Clear All** (with confirm). | Nothing overwrites prior files; corrupt/mismatch entries have no **Save File** button; dismissed/cleared items disappear and Object URLs are revoked. | [ ] |
 | `QA-20` | **150 MB Mobile RAM Warning (v1.1)** | Receive unsaved verified files totaling `>= 150 MB` (e.g., two `80 MB` files). | Non-blocking amber memory warning appears reminding the user to save & dismiss older files; disappears once total drops below `150 MB`. | [ ] |
+| `QA-21` | **Two-Way Room `A → B` then `B → A` (v1.2)** | Create Room on Laptop, join on Phone. Send a file Laptop → Phone, then immediately send a file Phone → Laptop in the same session. | Both devices show identical `Send` + `Incoming & Received` workspace; no re-pairing needed; direction pill flips cleanly (`Sending…` / `Receiving…` → hidden). | [ ] |
+| `QA-22` | **Simultaneous Drop Tie-Breaker (v1.2)** | Drop a file on both Laptop and Phone at the same time while idle. | No deadlock or mixed chunks: Host's transfer proceeds first, Joiner's file waits as `Queued`, and auto-sends once Host finishes. | [ ] |
+| `QA-23` | **Instant Snippet During File Transfer (v1.2)** | Send a text/link snippet while a file transfer is queued or streaming. | Snippet delivers and renders immediately without interrupting or corrupting the active file transfer. | [ ] |
 
 ---
 
