@@ -7,6 +7,7 @@ import {
 } from './state.js';
 import {
   computeSha256Hex,
+  getSafePreviewMime,
   sanitizeFileName,
   sanitizeMimeType,
   validateControlMessage,
@@ -660,15 +661,22 @@ export class TransferEngine {
 
     let blob = new Blob(chunks, { type: meta.mime });
     let actualHash = '';
+    let previewMime = '';
     try {
       const merged = await blob.arrayBuffer();
       actualHash = await computeSha256Hex(merged);
+      previewMime = getSafePreviewMime(meta.mime, receivedBytes, new Uint8Array(merged, 0, Math.min(12, merged.byteLength)));
+      if (previewMime) {
+        // Rebuild Blob with the verified raster MIME type (never trust peer MIME blindly)
+        blob = new Blob([merged], { type: previewMime });
+      }
     } catch (err) {
       blob = null;
       this.handlers.onReceiveComplete?.({
         meta,
         blob: null,
         verified: false,
+        previewMime: '',
         reason: err?.message || 'Could not compute SHA-256 checksum. File discarded.',
         actualHash: '',
         expectedHash,
@@ -682,6 +690,7 @@ export class TransferEngine {
       meta,
       blob: hashMatches ? blob : null,
       verified: hashMatches,
+      previewMime: hashMatches ? previewMime : '', // Never preview failed/mismatched files
       reason: hashMatches
         ? 'SHA-256 checksum matches exactly.'
         : 'SHA-256 integrity mismatch! Corrupted file was discarded and blocked from saving.',

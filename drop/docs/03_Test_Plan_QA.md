@@ -49,6 +49,10 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-21` | **Two-Way Room `A → B` then `B → A` (v1.2)** | Create Room on Laptop, join on Phone. Send a file Laptop → Phone, then immediately send a file Phone → Laptop in the same session. | Both devices show identical `Send` + `Incoming & Received` workspace; no re-pairing needed; direction pill flips cleanly (`Sending…` / `Receiving…` → hidden). | [ ] |
 | `QA-22` | **Simultaneous Drop Tie-Breaker (v1.2)** | Drop a file on both Laptop and Phone at the same time while idle. | No deadlock or mixed chunks: Host's transfer proceeds first, Joiner's file waits as `Queued`, and auto-sends once Host finishes. | [ ] |
 | `QA-23` | **Instant Snippet During File Transfer (v1.2)** | Send a text/link snippet while a file transfer is queued or streaming. | Snippet delivers and renders immediately without interrupting or corrupting the active file transfer. | [ ] |
+| `QA-24` | **Safe Raster Thumbnail Preview (v1.3)** | Receive a valid PNG, JPEG, WebP, or GIF image (`<= 25 MB`). | Crisp `56×56` lazy thumbnail appears after SHA-256 passes; click/Enter expands inline, `Escape` or click collapses. | [ ] |
+| `QA-25` | **SVG / HTML / PDF Blocked from Preview (v1.3)** | Receive an `.svg`, `.html`, or `.pdf` file. | Shows filename + `Verified (SHA-256)` + `Save File`, with **NO** thumbnail preview. | [ ] |
+| `QA-26` | **Spoofed SVG Labeled `image/png` Blocked (v1.3)** | Send SVG XML bytes declared with MIME `image/png`. | Magic-byte check rejects preview (`previewMime === ''`); no thumbnail rendered. | [ ] |
+| `QA-27` | **25 MB Preview RAM Guard (v1.3)** | Receive a valid PNG/JPG larger than `25 MB`. | Auto-preview skipped; filename, `Verified (SHA-256)`, and `Save File` still work normally. | [ ] |
 
 ---
 

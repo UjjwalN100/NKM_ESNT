@@ -1,10 +1,17 @@
-import { MAX_SNIPPET_LENGTH, ROOM_CODE_LENGTH } from './state.js';
+import { MAX_SNIPPET_LENGTH, PREVIEW_MAX_BYTES, ROOM_CODE_LENGTH } from './state.js';
 
 // Excludes visually ambiguous characters (0, O, 1, I)
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const MIME_SAFE_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$/;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export const ALLOWED_PREVIEW_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 
 export function generatePairingCode(length = ROOM_CODE_LENGTH) {
   const bytes = new Uint8Array(length);
@@ -41,6 +48,79 @@ export function sanitizeFileName(raw) {
 export function sanitizeMimeType(raw) {
   const s = String(raw || '').trim();
   return MIME_SAFE_RE.test(s) ? s.slice(0, 100) : 'application/octet-stream';
+}
+
+/**
+ * Inspects the first 12 magic bytes of a file buffer to verify a real raster image.
+ * Returns the verified MIME ('image/jpeg' | 'image/png' | 'image/webp' | 'image/gif')
+ * or '' if not a supported raster image (blocks SVG, HTML, PDF, spoofed headers).
+ */
+export function detectVerifiedRasterMime(headerBytes) {
+  if (!headerBytes) return '';
+  const bytes =
+    headerBytes instanceof Uint8Array
+      ? headerBytes
+      : new Uint8Array(headerBytes);
+
+  if (bytes.length < 12) return '';
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // GIF: GIF87a or GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  return '';
+}
+
+/**
+ * Returns a verified raster MIME type for safe inline thumbnail preview,
+ * enforcing the MIME allowlist, magic-byte check, and 25 MB mobile RAM guard.
+ */
+export function getSafePreviewMime(declaredMime, sizeBytes, headerBytes) {
+  const size = Number(sizeBytes);
+  if (!Number.isFinite(size) || size <= 0 || size > PREVIEW_MAX_BYTES) return '';
+  if (!ALLOWED_PREVIEW_MIMES.has(declaredMime)) return '';
+  return detectVerifiedRasterMime(headerBytes);
 }
 
 function sanitizeId(raw) {

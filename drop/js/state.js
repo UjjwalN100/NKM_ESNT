@@ -8,6 +8,7 @@ export const BUFFERED_LOW_WATER_MARK = 256 * 1024; // 256 KB resume threshold
 export const SOFT_WARNING_BYTES = 50 * 1024 * 1024; // 50 MB non-blocking per-file warning
 export const HARD_LIMIT_BYTES = 100 * 1024 * 1024; // 100 MB hard per-file limit
 export const RAM_WARNING_BYTES = 150 * 1024 * 1024; // 150 MB total unsaved received Blob warning
+export const PREVIEW_MAX_BYTES = 25 * 1024 * 1024; // 25 MB image auto-preview RAM guard
 
 export const MAX_SNIPPET_LENGTH = 8000;
 export const CONNECT_TIMEOUT_MS = 20000;

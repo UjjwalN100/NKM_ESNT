@@ -202,15 +202,51 @@ export function renderReceivedList(container, items, handlers) {
     dismissBtn.addEventListener('click', () => handlers.onDismiss(entry.id));
     actions.push(dismissBtn);
 
+    let thumbWrap = null;
+    if (entry.verified && entry.previewMime && entry.downloadUrl) {
+      const thumbImg = el('img', {
+        className: 'rx-thumb-img',
+        attrs: {
+          src: entry.downloadUrl,
+          alt: `Preview of ${entry.name}`,
+          loading: 'lazy',
+          decoding: 'async',
+        },
+      });
+      const toggleBtn = el(
+        'button',
+        {
+          className: entry.expanded ? 'rx-thumb-btn is-expanded' : 'rx-thumb-btn',
+          attrs: {
+            type: 'button',
+            'aria-expanded': String(Boolean(entry.expanded)),
+            'aria-label': entry.expanded
+              ? `Collapse preview for ${entry.name}`
+              : `Expand preview for ${entry.name}`,
+          },
+        },
+        [thumbImg],
+      );
+      toggleBtn.addEventListener('click', () => handlers.onTogglePreview?.(entry.id));
+      thumbImg.addEventListener('error', () => {
+        toggleBtn.remove();
+      });
+      thumbWrap = toggleBtn;
+    }
+
     frag.appendChild(
       el('div', { className: 'file-row', attrs: { 'data-received-id': entry.id } }, [
         el('div', { className: 'file-row-top' }, [
-          el('div', { className: 'file-row-info' }, [
-            el('p', { className: 'file-row-name', text: entry.name }),
-            el('p', { className: 'file-row-meta', text: `${formatBytes(entry.size)} · ${entry.reason}` }),
+          el('div', { className: 'file-row-main' }, [
+            !entry.expanded ? thumbWrap : null,
+            el('div', { className: 'file-row-info' }, [
+              el('p', { className: 'file-row-name', text: entry.name }),
+              el('p', { className: 'file-row-meta', text: `${formatBytes(entry.size)} · ${entry.reason}` }),
+            ]),
           ]),
           badge,
         ]),
+        entry.expanded ? thumbWrap : null,
         entry.actualHash
           ? el('p', { className: 'mono hash-line', text: `SHA-256: ${entry.actualHash}` })
           : null,

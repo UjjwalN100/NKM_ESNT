@@ -220,6 +220,14 @@ function refreshReceivedUi() {
       }
       refreshReceivedUi();
     },
+    onTogglePreview(id) {
+      for (const entry of receivedEntries) {
+        if (entry.id === id) {
+          entry.expanded = !entry.expanded;
+        }
+      }
+      refreshReceivedUi();
+    },
   });
   updateRamWarning();
 }
@@ -385,7 +393,7 @@ transfer = new TransferEngine(signaling, {
     transferProgressBox.hidden = true;
     showBanner(`Sent "${meta.name}" (${formatBytes(meta.size)}).`);
   },
-  onReceiveComplete({ meta, blob, verified, reason, actualHash }) {
+  onReceiveComplete({ meta, blob, verified, previewMime, reason, actualHash }) {
     transferProgressBox.hidden = true;
     receivedCounter += 1;
     const downloadUrl = verified && blob ? URL.createObjectURL(blob) : null;
@@ -395,6 +403,8 @@ transfer = new TransferEngine(signaling, {
       name: sanitizeFileName(meta.name),
       size: meta.size,
       verified,
+      previewMime: verified ? previewMime || '' : '',
+      expanded: false,
       reason,
       actualHash: actualHash || '',
       downloadUrl,
@@ -523,6 +533,19 @@ function handleSelectedFiles(fileList) {
 window.addEventListener('beforeunload', () => {
   stopQrScanner();
   revokeAllReceivedUrls();
+});
+
+// Close any expanded inline image preview with Escape
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  let changed = false;
+  for (const entry of receivedEntries) {
+    if (entry.expanded) {
+      entry.expanded = false;
+      changed = true;
+    }
+  }
+  if (changed) refreshReceivedUi();
 });
 
 // Event bindings
