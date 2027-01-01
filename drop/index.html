@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NKM Drop — Free P2P File &amp; Text Transfer (Zero Uploads)</title>
+  <meta
+    name="description"
+    content="Send files and text snippets directly browser-to-browser with encrypted WebRTC DataChannels, QR pairing, and SHA-256 verification. Zero login, zero uploads, zero storage."
+  />
+  <link rel="canonical" href="https://ujjwaln100.github.io/NKM_ESNT/drop/" />
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="NKM ESNT" />
+  <meta property="og:title" content="NKM Drop — Free P2P File &amp; Text Transfer" />
+  <meta
+    property="og:description"
+    content="Drop files and notes straight between devices over encrypted WebRTC DataChannels. Zero login, zero cloud storage, QR pairing, and SHA-256 integrity verification."
+  />
+  <meta property="og:url" content="https://ujjwaln100.github.io/NKM_ESNT/drop/" />
+  <meta property="og:image" content="https://ujjwaln100.github.io/NKM_ESNT/drop/assets/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NKM Drop — Free P2P File &amp; Text Transfer" />
+  <meta
+    name="twitter:description"
+    content="Direct browser-to-browser file &amp; text drops. Zero login, zero uploads, SHA-256 verified."
+  />
+  <meta name="twitter:image" content="https://ujjwaln100.github.io/NKM_ESNT/drop/assets/og-card.png" />
+
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="icon" type="image/png" href="./assets/nkm-logo.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
+
+  <!-- Pinned lightweight dependencies (PeerJS signaling + qrcode-generator) -->
+  <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script defer src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
+</head>
+<body>
+  <header class="topbar" role="banner">
+    <div class="brand">
+      <img src="./assets/nkm-logo.png" alt="NKM" class="brand-logo" width="38" height="38" />
+      <div>
+        <h1 class="brand-title">NKM Drop</h1>
+        <p class="brand-subtitle">Direct P2P · DTLS encrypted · Zero uploads</p>
+      </div>
+    </div>
+
+    <div class="status-pill-wrap">
+      <span id="status-badge" class="status-badge status-idle" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text">Ready</span>
+      </span>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button type="button" id="banner-close" class="banner-close" aria-label="Dismiss message">&times;</button>
+  </div>
+
+  <main class="container">
+    <!-- Mode Switcher (Idle / Starting) -->
+    <section id="view-idle" class="card hero-card" aria-label="Choose transfer mode">
+      <p class="eyebrow">NKM ESNT · Essential Tools</p>
+      <h2 class="hero-title">Drop files &amp; notes straight to another device.</h2>
+      <p class="hero-desc">
+        No login, no cloud storage, no compression. Files stream directly between browsers with
+        <strong>SHA-256 verification</strong>.
+      </p>
+
+      <div class="mode-grid">
+        <button type="button" id="btn-mode-send" class="mode-btn mode-btn-primary">
+          <span class="mode-btn-title">Send</span>
+          <span class="mode-btn-sub">Create a pairing code, link &amp; QR</span>
+        </button>
+        <button type="button" id="btn-mode-receive" class="mode-btn mode-btn-secondary">
+          <span class="mode-btn-title">Receive</span>
+          <span class="mode-btn-sub">Enter a 6-character code to join</span>
+        </button>
+      </div>
+
+      <p class="tiny-note">Max 100 MB per file (warning at 50 MB). Keep both tabs open during transfer.</p>
+    </section>
+
+    <!-- Sender Waiting View -->
+    <section id="view-sender-wait" class="card" aria-label="Sender pairing details" hidden>
+      <div class="card-head">
+        <h2 class="card-title">Share this code to connect</h2>
+        <button type="button" id="btn-sender-cancel" class="btn btn-ghost btn-compact">Cancel</button>
+      </div>
+
+      <div class="pairing-layout">
+        <div class="pairing-info">
+          <span class="field-label">Pairing Code</span>
+          <div id="pairing-code" class="pairing-code" aria-live="polite">------</div>
+
+          <div class="action-row">
+            <button type="button" id="btn-copy-code" class="btn btn-secondary">Copy Code</button>
+            <button type="button" id="btn-copy-link" class="btn btn-primary">Copy Link</button>
+          </div>
+
+          <p class="helper-text">
+            Open the link or scan the QR code on the receiving device. Waiting for peer to join…
+          </p>
+        </div>
+
+        <div class="qr-box" aria-label="Pairing QR code">
+          <img id="qr-image" class="qr-image" alt="Scan to join NKM Drop session" hidden />
+          <span id="qr-fallback" class="helper-text">Generating QR…</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Receiver Join View -->
+    <section id="view-receiver-join" class="card" aria-label="Join a sender session" hidden>
+      <div class="card-head">
+        <h2 class="card-title">Enter pairing code</h2>
+        <button type="button" id="btn-receiver-cancel" class="btn btn-ghost btn-compact">Back</button>
+      </div>
+
+      <form id="join-form" novalidate autocomplete="off">
+        <div class="field">
+          <label for="input-room-code">6-character code</label>
+          <input
+            type="text"
+            id="input-room-code"
+            name="roomCode"
+            class="code-input"
+            maxlength="8"
+            placeholder="K7M4P2"
+            inputmode="text"
+            spellcheck="false"
+            autocapitalize="characters"
+            required
+          />
+        </div>
+        <div class="action-row">
+          <button type="submit" id="btn-join-submit" class="btn btn-primary btn-block">Connect to Peer</button>
+        </div>
+      </form>
+      <p class="helper-text">You can also open a sender’s shared link directly to skip typing.</p>
+    </section>
+
+    <!-- Connected Workspace -->
+    <section id="view-connected" class="card" aria-label="Active P2P session" hidden>
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Peer Connected</h2>
+          <p class="card-sub">Room <span id="active-room-code" class="mono">------</span> · Direct DTLS channel active</p>
+        </div>
+        <button type="button" id="btn-disconnect" class="btn btn-danger-outline btn-compact">Disconnect</button>
+      </div>
+
+      <!-- Tab Switcher: File vs Text Snippet -->
+      <div class="subtabs" role="tablist" aria-label="Drop type">
+        <button type="button" id="tab-file" class="subtab is-active" role="tab" aria-selected="true" aria-controls="panel-file">
+          File Drop
+        </button>
+        <button type="button" id="tab-text" class="subtab" role="tab" aria-selected="false" aria-controls="panel-text">
+          Text / Link
+        </button>
+      </div>
+
+      <!-- File Panel -->
+      <div id="panel-file" role="tabpanel" aria-labelledby="tab-file">
+        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop a file to send">
+          <p class="drop-zone-title">Drag &amp; drop a file here</p>
+          <p class="drop-zone-sub">or click to browse · single file up to 100 MB (warning at 50 MB)</p>
+          <input type="file" id="input-file" hidden />
+        </div>
+
+        <!-- 50 MB Soft Warning Confirmation -->
+        <div id="size-warning-box" class="inline-card inline-card-warn" hidden>
+          <p id="size-warning-text" class="inline-card-title"></p>
+          <p class="helper-text">Large files stay in browser memory during transfer and may slow down mobile tabs.</p>
+          <div class="action-row">
+            <button type="button" id="btn-warn-proceed" class="btn btn-primary btn-compact">Proceed Anyway</button>
+            <button type="button" id="btn-warn-cancel" class="btn btn-secondary btn-compact">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Incoming File Consent Prompt (Receiver) -->
+        <div id="incoming-consent-box" class="inline-card" hidden>
+          <span class="eyebrow">Incoming File</span>
+          <p id="incoming-file-name" class="file-name-display"></p>
+          <p id="incoming-file-meta" class="helper-text"></p>
+          <p class="tiny-note">Only accept files from someone you trust. Files are never auto-opened.</p>
+          <div class="action-row">
+            <button type="button" id="btn-accept-file" class="btn btn-primary">Accept &amp; Receive</button>
+            <button type="button" id="btn-decline-file" class="btn btn-danger-outline">Decline</button>
+          </div>
+        </div>
+
+        <!-- Active Transfer Progress -->
+        <div id="transfer-progress-box" class="inline-card" hidden>
+          <div class="progress-head">
+            <span id="transfer-label" class="progress-label">Preparing…</span>
+            <span id="transfer-percent" class="mono">0%</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-wrap">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="transfer-bytes" class="mono">0 B / 0 B</span>
+            <span class="tiny-note">Keep this tab open</span>
+          </div>
+          <div class="action-row">
+            <button type="button" id="btn-cancel-transfer" class="btn btn-danger-outline btn-compact">Cancel Transfer</button>
+          </div>
+        </div>
+
+        <!-- Transfer Result -->
+        <div id="transfer-result-box" class="inline-card" hidden>
+          <div id="result-badge-wrap"></div>
+          <p id="result-file-name" class="file-name-display"></p>
+          <p id="result-message" class="helper-text"></p>
+          <p id="result-hash" class="mono hash-line" hidden></p>
+          <div class="action-row">
+            <button type="button" id="btn-save-file" class="btn btn-primary" hidden>Save File</button>
+            <button type="button" id="btn-reset-transfer" class="btn btn-secondary">Send / Receive Another</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Text / Link Snippet Panel -->
+      <div id="panel-text" role="tabpanel" aria-labelledby="tab-text" hidden>
+        <form id="text-form" novalidate>
+          <div class="field">
+            <label for="input-snippet">Send a text note or link (http/https)</label>
+            <textarea id="input-snippet" rows="3" maxlength="8000" placeholder="Paste a link, code snippet, or short message…"></textarea>
+          </div>
+          <div class="action-row">
+            <button type="submit" id="btn-send-text" class="btn btn-primary">Send Text</button>
+          </div>
+        </form>
+
+        <div id="snippets-wrap" class="snippets-wrap" hidden>
+          <h3 class="section-label">Session Messages</h3>
+          <div id="snippets-list" class="snippets-list" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Error / Disconnected Recovery View -->
+    <section id="view-error" class="card" aria-label="Connection error" hidden>
+      <h2 class="card-title">Connection Lost</h2>
+      <p id="error-message" class="helper-text"></p>
+      <p class="tiny-note">
+        Strict college or corporate Wi-Fi firewalls can block direct P2P connections. Try switching one device to a mobile hotspot and retry.
+      </p>
+      <div class="action-row">
+        <button type="button" id="btn-error-retry" class="btn btn-primary">Start Over</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <p>
+      Built by <strong>NKM ESNT</strong> · Zero-login, zero-upload P2P utility ·
+      <a href="https://github.com/UjjwalN100/NKM_ESNT/issues" target="_blank" rel="noopener noreferrer">Feedback / Report Issue</a>
+    </p>
+  </footer>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

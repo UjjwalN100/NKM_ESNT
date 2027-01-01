@@ -1,0 +1,50 @@
+# NKM Drop — Phase 4: Test Plan & QA Checklist
+
+| Field | Value |
+|-------|-------|
+| **Project** | NKM Drop (`NKM_ESNT/drop/`) |
+| **Document ID** | `NKM-DROP-QA-001` |
+| **SDLC Phase** | Phase 4: Testing & QA |
+| **Status** | Ready for manual browser testing |
+
+---
+
+## 1. Local Test Setup
+
+Serve `NKM_ESNT/drop/` over `http://localhost` (Web Crypto `crypto.subtle` requires `https://` or `localhost`, not `file://`):
+
+```powershell
+cd NKM_ESNT/drop
+python -m http.server 8080
+```
+
+Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., Chrome + Edge, or Laptop + Phone on same Wi-Fi).
+
+---
+
+## 2. Functional & Security QA Checklist
+
+| ID | Test Case | Steps | Expected Result | Status |
+|----|-----------|-------|-----------------|--------|
+| `QA-01` | **Pairing via 6-char Code** | Tab A clicks **Send** → Tab B clicks **Receive**, types code → **Connect to Peer**. | Both tabs show mint **`Connected`** badge and matching room code. | [ ] |
+| `QA-02` | **Pairing via Share Link** | Tab A clicks **Copy Link** → open `?room=CODE` in Tab B. | Tab B auto-joins and connects without typing the code. | [ ] |
+| `QA-03` | **Subpath-Safe QR Code** | Scan QR code shown on Tab A with phone camera (or inspect decoded URL). | URL uses current origin + path + `?room=CODE` (works on both `localhost` and `/NKM_ESNT/drop/`). | [ ] |
+| `QA-04` | **Small File + Consent + SHA-256 Match** | Sender drops a `100 KB`–`2 MB` file → Receiver sees name/size/MIME → clicks **Accept & Receive**. | Progress bar reaches `100%`, mint **`Verified (SHA-256)`** badge appears, **Save File** downloads intact file. | [ ] |
+| `QA-05` | **Decline File Offer** | Sender offers a file → Receiver clicks **Decline**. | Zero file bytes sent; both tabs reset cleanly to drop zone. | [ ] |
+| `QA-06` | **50 MB Soft Warning** | Sender selects a file between `50 MB` and `100 MB`. | Amber warning box appears with **Proceed Anyway** and **Cancel** buttons; proceeding completes without freezing. | [ ] |
+| `QA-07` | **100 MB Hard Limit Block** | Sender selects a file `> 100 MB`. | Blocked immediately with clear error banner; transfer does not start. | [ ] |
+| `QA-08` | **SHA-256 Mismatch Handling** | (Simulated in automated test / DevTools) Alter expected hash or truncate bytes. | Displays **`Integrity Failed / Mismatch`** warning; **Save File** button stays hidden (no corrupted download). | [ ] |
+| `QA-09` | **Text / Link Snippet Drop + XSS** | Send `<img src=x onerror=alert(1)>` and `javascript:alert(1)` and `https://github.com/UjjwalN100/NKM_ESNT`. | `<img...>` and `javascript:` render as plain text (no popup, not clickable). `https://...` renders as clickable safe link (`target="_blank" rel="noopener noreferrer"`). | [ ] |
+| `QA-10` | **Malicious Filename Sanitization** | Offer a file named `../../<script>.txt`. | Displayed safely as plain text and sanitized on download (no path traversal or XSS). | [ ] |
+| `QA-11` | **Cancel Mid-Transfer** | Start sending a `20–50 MB` file → click **Cancel Transfer** midway. | Transfer stops immediately, memory clears, both peers reset cleanly. | [ ] |
+| `QA-12` | **Disconnect Recovery** | Close Tab A while connected or transferring. | Tab B shows **Connection Lost** recovery card with **Start Over** button and zero uncaught console errors. | [ ] |
+| `QA-13` | **Invalid Room Code** | Tab B enters `ZZZZZZ` and clicks **Connect to Peer**. | Shows clear *"Code not found or sender already left"* error and **Start Over**. | [ ] |
+| `QA-14` | **Desktop & Mobile Responsive** | Check at `1440×900` and `390×844` (DevTools or real phone). | Sky Blue `#38BDF8` accent has dark `#07080A` readable text; mint `#2BD999` used only for Connected/Verified; no horizontal overflow. | [ ] |
+| `QA-15` | **Offline / Broker Unavailable** | Disable network / block `unpkg.com` in DevTools → reload and click **Send**. | Clear plain-language error shown instead of blank screen or uncaught exception. | [ ] |
+
+---
+
+## 3. Automated Pre-QA Checks (Phase 3 Exit)
+- `node --check` passed on all 6 JS modules (`app.js`, `security.js`, `signaling.js`, `state.js`, `transfer.js`, `ui.js`).
+- Zero `innerHTML`, `outerHTML`, or `document.write` across all JS files.
+- Unit checks passed for `generatePairingCode`, `sanitizeFileName`, `computeSha256Hex`, `isSafeHttpUrl`, `buildPairingUrl`, and `validateControlMessage`.
