@@ -168,10 +168,10 @@
 
       <!-- File Panel -->
       <div id="panel-file" role="tabpanel" aria-labelledby="tab-file">
-        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop a file to send">
-          <p class="drop-zone-title">Drag &amp; drop a file here</p>
-          <p class="drop-zone-sub">or click to browse · single file up to 100 MB (warning at 50 MB)</p>
-          <input type="file" id="input-file" hidden />
+        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop one or more files to send">
+          <p class="drop-zone-title">Drag &amp; drop files here</p>
+          <p class="drop-zone-sub">or click to browse · multiple files supported (up to 100 MB each, warning at 50 MB)</p>
+          <input type="file" id="input-file" multiple hidden />
         </div>
 
         <!-- 50 MB Soft Warning Confirmation -->
@@ -179,8 +179,8 @@
           <p id="size-warning-text" class="inline-card-title"></p>
           <p class="helper-text">Large files stay in browser memory during transfer and may slow down mobile tabs.</p>
           <div class="action-row">
-            <button type="button" id="btn-warn-proceed" class="btn btn-primary btn-compact">Proceed Anyway</button>
-            <button type="button" id="btn-warn-cancel" class="btn btn-secondary btn-compact">Cancel</button>
+            <button type="button" id="btn-warn-proceed" class="btn btn-primary btn-compact">Add to Queue</button>
+            <button type="button" id="btn-warn-cancel" class="btn btn-secondary btn-compact">Skip Large File(s)</button>
           </div>
         </div>
 
@@ -192,6 +192,7 @@
           <p class="tiny-note">Only accept files from someone you trust. Files are never auto-opened.</p>
           <div class="action-row">
             <button type="button" id="btn-accept-file" class="btn btn-primary">Accept &amp; Receive</button>
+            <button type="button" id="btn-accept-batch" class="btn btn-secondary" hidden>Accept all from this batch</button>
             <button type="button" id="btn-decline-file" class="btn btn-danger-outline">Decline</button>
           </div>
         </div>
@@ -210,20 +211,32 @@
             <span class="tiny-note">Keep this tab open</span>
           </div>
           <div class="action-row">
-            <button type="button" id="btn-cancel-transfer" class="btn btn-danger-outline btn-compact">Cancel Transfer</button>
+            <button type="button" id="btn-cancel-transfer" class="btn btn-danger-outline btn-compact">Cancel Active File</button>
           </div>
         </div>
 
-        <!-- Transfer Result -->
-        <div id="transfer-result-box" class="inline-card" hidden>
-          <div id="result-badge-wrap"></div>
-          <p id="result-file-name" class="file-name-display"></p>
-          <p id="result-message" class="helper-text"></p>
-          <p id="result-hash" class="mono hash-line" hidden></p>
-          <div class="action-row">
-            <button type="button" id="btn-save-file" class="btn btn-primary" hidden>Save File</button>
-            <button type="button" id="btn-reset-transfer" class="btn btn-secondary">Send / Receive Another</button>
+        <!-- Sender Multi-File Queue -->
+        <div id="send-queue-wrap" class="list-section" hidden>
+          <div class="list-section-head">
+            <h3 class="section-label">Send Queue <span id="send-queue-count" class="count-pill">0</span></h3>
+            <button type="button" id="btn-clear-finished-queue" class="btn btn-ghost btn-compact">Clear Completed</button>
           </div>
+          <div id="send-queue-list" class="file-list" aria-live="polite"></div>
+        </div>
+
+        <!-- Mobile RAM Guard Warning (>150 MB unsaved received blobs) -->
+        <div id="ram-warning-box" class="inline-card inline-card-warn" hidden>
+          <p id="ram-warning-text" class="inline-card-title"></p>
+          <p class="helper-text">Save and dismiss older received files to free memory and keep mobile browser tabs stable.</p>
+        </div>
+
+        <!-- Received Files Session List (Append-Only) -->
+        <div id="received-wrap" class="list-section" hidden>
+          <div class="list-section-head">
+            <h3 class="section-label">Received Files <span id="received-count" class="count-pill">0</span></h3>
+            <button type="button" id="btn-clear-received" class="btn btn-danger-outline btn-compact">Clear All</button>
+          </div>
+          <div id="received-list" class="file-list" aria-live="polite"></div>
         </div>
       </div>
 

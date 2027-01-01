@@ -1,4 +1,5 @@
-import { isSafeHttpUrl } from './security.js';
+import { formatBytes, isSafeHttpUrl } from './security.js';
+import { QUEUE_STATUS } from './state.js';
 
 /**
  * Small Zero-XSS DOM helper. Text nodes are always inserted via createTextNode / textContent.
@@ -112,4 +113,111 @@ export function createSnippetCard({ direction, text, timestamp, onCopy }) {
     ]),
     body,
   ]);
+}
+
+const QUEUE_STATUS_META = {
+  [QUEUE_STATUS.QUEUED]: { label: 'Queued', cls: 'queue-pill queue-pill-muted' },
+  [QUEUE_STATUS.HASHING]: { label: 'Hashing…', cls: 'queue-pill queue-pill-active' },
+  [QUEUE_STATUS.AWAITING_CONSENT]: { label: 'Awaiting Consent', cls: 'queue-pill queue-pill-active' },
+  [QUEUE_STATUS.SENDING]: { label: 'Sending', cls: 'queue-pill queue-pill-active' },
+  [QUEUE_STATUS.SENT]: { label: 'Sent', cls: 'queue-pill queue-pill-sent' },
+  [QUEUE_STATUS.DECLINED]: { label: 'Declined', cls: 'queue-pill queue-pill-muted' },
+  [QUEUE_STATUS.FAILED]: { label: 'Failed', cls: 'queue-pill queue-pill-fail' },
+  [QUEUE_STATUS.CANCELLED]: { label: 'Cancelled', cls: 'queue-pill queue-pill-muted' },
+};
+
+/**
+ * Renders the sender multi-file queue using strictly safe DOM nodes (Zero-XSS).
+ */
+export function renderSendQueue(container, queue, onRemove) {
+  const frag = document.createDocumentFragment();
+
+  for (const item of queue) {
+    const meta = QUEUE_STATUS_META[item.status] || {
+      label: item.status,
+      cls: 'queue-pill',
+    };
+    const pct =
+      item.status === QUEUE_STATUS.SENDING && item.size > 0
+        ? ` ${Math.min(100, Math.round((item.progressBytes / item.size) * 100))}%`
+        : '';
+
+    const detail = item.error ? `${formatBytes(item.size)} · ${item.error}` : formatBytes(item.size);
+    const actions = [];
+    if (item.status === QUEUE_STATUS.QUEUED) {
+      const removeBtn = el('button', {
+        className: 'btn btn-ghost btn-compact',
+        text: 'Remove',
+        attrs: { type: 'button', 'aria-label': `Remove ${item.name} from queue` },
+      });
+      removeBtn.addEventListener('click', () => onRemove(item.id));
+      actions.push(removeBtn);
+    }
+
+    frag.appendChild(
+      el('div', { className: 'file-row', attrs: { 'data-queue-id': item.id } }, [
+        el('div', { className: 'file-row-top' }, [
+          el('div', { className: 'file-row-info' }, [
+            el('p', { className: 'file-row-name', text: item.name }),
+            el('p', { className: 'file-row-meta', text: detail }),
+          ]),
+          el('span', { className: meta.cls, text: `${meta.label}${pct}` }),
+        ]),
+        actions.length > 0 ? el('div', { className: 'file-row-actions' }, actions) : null,
+      ]),
+    );
+  }
+
+  container.replaceChildren(frag);
+}
+
+/**
+ * Renders the append-only Received Files session list (most recent first, Zero-XSS).
+ */
+export function renderReceivedList(container, items, handlers) {
+  const frag = document.createDocumentFragment();
+
+  for (const entry of items) {
+    const badge = el('span', {
+      className: entry.verified ? 'verify-badge verify-ok' : 'verify-badge verify-fail',
+      text: entry.verified ? 'Verified (SHA-256)' : 'Integrity Failed / Mismatch',
+    });
+
+    const actions = [];
+    if (entry.verified && entry.downloadUrl) {
+      const saveBtn = el('button', {
+        className: 'btn btn-primary btn-compact',
+        text: 'Save File',
+        attrs: { type: 'button', 'aria-label': `Save ${entry.name}` },
+      });
+      saveBtn.addEventListener('click', () => handlers.onSave(entry.id));
+      actions.push(saveBtn);
+    }
+
+    const dismissBtn = el('button', {
+      className: 'btn btn-ghost btn-compact',
+      text: 'Dismiss',
+      attrs: { type: 'button', 'aria-label': `Dismiss ${entry.name}` },
+    });
+    dismissBtn.addEventListener('click', () => handlers.onDismiss(entry.id));
+    actions.push(dismissBtn);
+
+    frag.appendChild(
+      el('div', { className: 'file-row', attrs: { 'data-received-id': entry.id } }, [
+        el('div', { className: 'file-row-top' }, [
+          el('div', { className: 'file-row-info' }, [
+            el('p', { className: 'file-row-name', text: entry.name }),
+            el('p', { className: 'file-row-meta', text: `${formatBytes(entry.size)} · ${entry.reason}` }),
+          ]),
+          badge,
+        ]),
+        entry.actualHash
+          ? el('p', { className: 'mono hash-line', text: `SHA-256: ${entry.actualHash}` })
+          : null,
+        el('div', { className: 'file-row-actions' }, actions),
+      ]),
+    );
+  }
+
+  container.replaceChildren(frag);
 }

@@ -6,7 +6,7 @@
 | **Parent / Division** | NKM / NKM ESNT (Essential Tools) |
 | **Document ID** | `NKM-DROP-SRS-001` |
 | **SDLC Phase** | Phase 1: Planning & Requirements |
-| **Version / Status** | v1.0 Draft — Awaiting CEO Approval (`Phase 3` Gate) |
+| **Version / Status** | v1.1 — Multi-file queue & received list implemented |
 | **Budget Constraint** | \$0 (free, open-source tools & free-tier infrastructure only) |
 | **Target Path** | `NKM_ESNT/drop/` (GitHub Pages subpath: `/NKM_ESNT/drop/`) |
 | **Date** | 2027-01-01 |
@@ -68,7 +68,9 @@ Priorities follow MoSCoW:
 | `FR-02` | **Pairing Code Generation & Join:** Sender generates a random, human-readable pairing code (e.g. 6 alphanumeric characters) and Receiver enters it to connect. | Must | Avoids ambiguous characters (`0`/`O`, `1`/`I`) |
 | `FR-03` | **Shareable Pairing Link:** App provides a one-click copyable URL (`?room=<code>`) so Receiver can join in one tap. | Must | Works seamlessly on mobile |
 | `FR-04` | **QR Code Pairing:** Render a scannable QR code on desktop for quick mobile camera pairing. | Should | `[TBD — CEO Decision: include QR lib or defer to v1.1?]` |
-| `FR-05` | **File Selection & Drag-and-Drop:** Sender can pick a file via file chooser or drag-and-drop onto the drop zone. | Must | Support multiple files queued `[TBD — CEO Decision]` |
+| `FR-05` | **File Selection & Multi-File Queue (v1.1):** Sender can pick or drag-and-drop multiple files at once; dropping files while sending appends to the sequential queue without overwriting. Queued items can be removed before sending. | Must | **v1.1 Implemented** |
+| `FR-05a` | **Batch Accept Consent (v1.1):** Receiver can accept/decline per file or click **Accept all from this batch** (shows file count + total batch size); auto-resets after batch completes and still enforces the `100 MB` per-file cap. | Must | **v1.1 Implemented** |
+| `FR-05b` | **Append-Only Received Files List & RAM Guard (v1.1):** Received files append cleanly without overwriting prior entries, with per-item `Save File` / `Dismiss` and `Clear All` (confirm + `URL.revokeObjectURL()`). Shows a non-blocking warning when unsaved received Blobs reach `150 MB`. | Must | **v1.1 Implemented** |
 | `FR-06` | **Pre-Transfer Metadata & Consent:** Before transferring bytes, Receiver sees file name, sanitized MIME type, and human-readable file size, with **Accept** / **Decline** buttons. | Must | Core safety & UX guardrail |
 | `FR-07` | **Chunked Binary Transfer:** Files are split into fixed-size binary chunks (e.g., `64 KB`) and sent over a WebRTC DataChannel with backpressure (`bufferedAmount`) handling. | Must | Prevents tab freeze & channel overflow |
 | `FR-08` | **Live Progress & Integrity Check:** Both peers see real-time bytes transferred, percentage, and completion status. Receiver verifies received byte length matches declared size (optional SHA-256 checksum `[TBD — CEO Decision]`). | Must | Basic truncation guard mandatory |

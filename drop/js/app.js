@@ -1,4 +1,9 @@
-import { HARD_LIMIT_BYTES, SOFT_WARNING_BYTES, VIEW_STATE } from './state.js';
+import {
+  HARD_LIMIT_BYTES,
+  RAM_WARNING_BYTES,
+  SOFT_WARNING_BYTES,
+  VIEW_STATE,
+} from './state.js';
 import {
   buildPairingUrl,
   formatBytes,
@@ -9,7 +14,12 @@ import {
 } from './security.js';
 import { SignalingClient } from './signaling.js';
 import { TransferEngine } from './transfer.js';
-import { createSnippetCard, el, renderQrCode } from './ui.js';
+import {
+  createSnippetCard,
+  renderQrCode,
+  renderReceivedList,
+  renderSendQueue,
+} from './ui.js';
 
 // Views
 const views = {
@@ -61,6 +71,7 @@ const incomingConsentBox = document.getElementById('incoming-consent-box');
 const incomingFileName = document.getElementById('incoming-file-name');
 const incomingFileMeta = document.getElementById('incoming-file-meta');
 const btnAcceptFile = document.getElementById('btn-accept-file');
+const btnAcceptBatch = document.getElementById('btn-accept-batch');
 const btnDeclineFile = document.getElementById('btn-decline-file');
 
 const transferProgressBox = document.getElementById('transfer-progress-box');
@@ -71,13 +82,19 @@ const progressFill = document.getElementById('progress-fill');
 const transferBytes = document.getElementById('transfer-bytes');
 const btnCancelTransfer = document.getElementById('btn-cancel-transfer');
 
-const transferResultBox = document.getElementById('transfer-result-box');
-const resultBadgeWrap = document.getElementById('result-badge-wrap');
-const resultFileName = document.getElementById('result-file-name');
-const resultMessage = document.getElementById('result-message');
-const resultHash = document.getElementById('result-hash');
-const btnSaveFile = document.getElementById('btn-save-file');
-const btnResetTransfer = document.getElementById('btn-reset-transfer');
+// Queue & Received lists
+const sendQueueWrap = document.getElementById('send-queue-wrap');
+const sendQueueCount = document.getElementById('send-queue-count');
+const sendQueueList = document.getElementById('send-queue-list');
+const btnClearFinishedQueue = document.getElementById('btn-clear-finished-queue');
+
+const ramWarningBox = document.getElementById('ram-warning-box');
+const ramWarningText = document.getElementById('ram-warning-text');
+
+const receivedWrap = document.getElementById('received-wrap');
+const receivedCount = document.getElementById('received-count');
+const receivedList = document.getElementById('received-list');
+const btnClearReceived = document.getElementById('btn-clear-received');
 
 // Text snippet controls
 const textForm = document.getElementById('text-form');
@@ -89,13 +106,14 @@ const snippetsList = document.getElementById('snippets-list');
 const errorMessageEl = document.getElementById('error-message');
 const btnErrorRetry = document.getElementById('btn-error-retry');
 
-// App runtime state
+// Runtime state
 let activeRoomCode = '';
 let pairingUrl = '';
-let pendingWarningFile = null;
-let readyDownloadUrl = null;
-let readyDownloadName = '';
+let pendingWarningFiles = [];
 let idRetryCount = 0;
+let receivedCounter = 0;
+let receivedEntries = []; // Append-only session list (newest at index 0)
+let latestQueueSnapshot = [];
 
 function showView(viewKey) {
   for (const [key, section] of Object.entries(views)) {
@@ -118,28 +136,71 @@ function hideBanner() {
   banner.hidden = true;
 }
 
-function revokeDownloadUrl() {
-  if (readyDownloadUrl) {
-    URL.revokeObjectURL(readyDownloadUrl);
-    readyDownloadUrl = null;
-    readyDownloadName = '';
+function revokeAllReceivedUrls() {
+  for (const entry of receivedEntries) {
+    if (entry.downloadUrl) {
+      URL.revokeObjectURL(entry.downloadUrl);
+      entry.downloadUrl = null;
+    }
   }
 }
 
-function resetFilePanel() {
-  revokeDownloadUrl();
-  pendingWarningFile = null;
-  dropZone.hidden = false;
-  sizeWarningBox.hidden = true;
+function updateRamWarning() {
+  const totalUnsavedBytes = receivedEntries.reduce(
+    (sum, entry) => (entry.verified && entry.downloadUrl ? sum + entry.size : sum),
+    0,
+  );
+  if (totalUnsavedBytes >= RAM_WARNING_BYTES) {
+    ramWarningText.textContent = `Memory warning: ${formatBytes(totalUnsavedBytes)} of unsaved files held in browser RAM.`;
+    ramWarningBox.hidden = false;
+  } else {
+    ramWarningBox.hidden = true;
+  }
+}
+
+function refreshReceivedUi() {
+  receivedCount.textContent = String(receivedEntries.length);
+  receivedWrap.hidden = receivedEntries.length === 0;
+  renderReceivedList(receivedList, receivedEntries, {
+    onSave(id) {
+      const entry = receivedEntries.find((item) => item.id === id);
+      if (!entry || !entry.verified || !entry.downloadUrl) return;
+      const a = document.createElement('a');
+      a.href = entry.downloadUrl;
+      a.download = entry.name || 'download.bin';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    },
+    onDismiss(id) {
+      const idx = receivedEntries.findIndex((item) => item.id === id);
+      if (idx === -1) return;
+      const [removed] = receivedEntries.splice(idx, 1);
+      if (removed?.downloadUrl) {
+        URL.revokeObjectURL(removed.downloadUrl);
+        removed.downloadUrl = null;
+      }
+      refreshReceivedUi();
+    },
+  });
+  updateRamWarning();
+}
+
+function refreshQueueUi(snapshot) {
+  latestQueueSnapshot = snapshot;
+  sendQueueCount.textContent = String(snapshot.length);
+  sendQueueWrap.hidden = snapshot.length === 0;
+  renderSendQueue(sendQueueList, snapshot, (id) => {
+    transfer?.removeQueued(id);
+  });
+}
+
+function hideActiveTransferWidgets() {
   incomingConsentBox.hidden = true;
   transferProgressBox.hidden = true;
-  transferResultBox.hidden = true;
-  btnSaveFile.hidden = true;
-  resultHash.hidden = true;
   progressFill.style.width = '0%';
   progressBarWrap.setAttribute('aria-valuenow', '0');
   transferPercent.textContent = '0%';
-  inputFile.value = '';
 }
 
 function switchSubtab(tab) {
@@ -153,10 +214,7 @@ function switchSubtab(tab) {
 }
 
 function showProgress(direction, name, bytes, total) {
-  dropZone.hidden = true;
-  sizeWarningBox.hidden = true;
   incomingConsentBox.hidden = true;
-  transferResultBox.hidden = true;
   transferProgressBox.hidden = false;
 
   const pct = total > 0 ? Math.min(100, Math.round((bytes / total) * 100)) : 100;
@@ -165,31 +223,6 @@ function showProgress(direction, name, bytes, total) {
   progressFill.style.width = `${pct}%`;
   progressBarWrap.setAttribute('aria-valuenow', String(pct));
   transferBytes.textContent = `${formatBytes(bytes)} / ${formatBytes(total)}`;
-}
-
-function showResult({ verified, fileName, message, hashText = '', allowSave = false }) {
-  dropZone.hidden = true;
-  sizeWarningBox.hidden = true;
-  incomingConsentBox.hidden = true;
-  transferProgressBox.hidden = true;
-  transferResultBox.hidden = false;
-
-  const badge = el('span', {
-    className: verified ? 'verify-badge verify-ok' : 'verify-badge verify-fail',
-    text: verified ? 'Verified (SHA-256)' : 'Integrity Failed / Mismatch',
-  });
-  resultBadgeWrap.replaceChildren(badge);
-  resultFileName.textContent = fileName;
-  resultMessage.textContent = message;
-
-  if (hashText) {
-    resultHash.textContent = `SHA-256: ${hashText}`;
-    resultHash.hidden = false;
-  } else {
-    resultHash.hidden = true;
-  }
-
-  btnSaveFile.hidden = !allowSave;
 }
 
 function appendSnippet(direction, text) {
@@ -243,7 +276,9 @@ const signaling = new SignalingClient({
     hideBanner();
     activeRoomCodeEl.textContent = activeRoomCode;
     setStatus('connected', 'Connected');
-    resetFilePanel();
+    hideActiveTransferWidgets();
+    sizeWarningBox.hidden = true;
+    pendingWarningFiles = [];
     switchSubtab('file');
     showView(VIEW_STATE.CONNECTED);
   },
@@ -251,13 +286,13 @@ const signaling = new SignalingClient({
     transfer?.handleRawData(data);
   },
   onClose() {
-    transfer?.reset();
-    revokeDownloadUrl();
+    transfer?.handleDisconnect();
+    hideActiveTransferWidgets();
     showErrorState('The other peer disconnected or closed their tab.');
   },
   onError(message) {
-    transfer?.reset();
-    revokeDownloadUrl();
+    transfer?.handleDisconnect();
+    hideActiveTransferWidgets();
     showErrorState(message);
   },
 });
@@ -266,67 +301,79 @@ transfer = new TransferEngine(signaling, {
   onStatus(msg) {
     showBanner(msg);
   },
+  onQueueUpdate(snapshot) {
+    refreshQueueUi(snapshot);
+  },
+  onQueueIdle() {
+    transferProgressBox.hidden = true;
+  },
   onOfferSent(meta) {
     hideBanner();
-    dropZone.hidden = true;
-    sizeWarningBox.hidden = true;
     transferProgressBox.hidden = false;
     transferLabel.textContent = `Waiting for receiver to accept "${meta.name}"…`;
     transferPercent.textContent = '0%';
+    progressFill.style.width = '0%';
+    progressBarWrap.setAttribute('aria-valuenow', '0');
     transferBytes.textContent = `0 B / ${formatBytes(meta.size)}`;
   },
   onIncomingOffer(meta) {
     switchSubtab('file');
-    resetFilePanel();
-    dropZone.hidden = true;
+    transferProgressBox.hidden = true;
     incomingFileName.textContent = meta.name;
     incomingFileMeta.textContent = `${formatBytes(meta.size)} · ${meta.mime}`;
+
+    if (meta.batchId && meta.batchCount > 1) {
+      btnAcceptBatch.textContent = `Accept all ${meta.batchCount} files (${formatBytes(meta.batchTotalBytes)})`;
+      btnAcceptBatch.hidden = false;
+    } else {
+      btnAcceptBatch.hidden = true;
+    }
+
     incomingConsentBox.hidden = false;
     showBanner(`Incoming file offer: "${meta.name}" (${formatBytes(meta.size)}).`);
   },
+  onAutoAcceptOffer(meta) {
+    switchSubtab('file');
+    showBanner(`Auto-accepted "${meta.name}" (${formatBytes(meta.size)}) from batch.`);
+  },
   onProgress({ direction, name, bytes, total }) {
     showProgress(direction, name, bytes, total);
+    if (direction === 'send' && latestQueueSnapshot.length > 0) {
+      refreshQueueUi(latestQueueSnapshot);
+    }
   },
   onSendComplete(meta) {
-    showResult({
-      verified: true,
-      fileName: meta.name,
-      message: 'File sent successfully with SHA-256 checksum attached.',
-      hashText: meta.sha256,
-      allowSave: false,
-    });
+    transferProgressBox.hidden = true;
     showBanner(`Sent "${meta.name}" (${formatBytes(meta.size)}).`);
   },
   onReceiveComplete({ meta, blob, verified, reason, actualHash }) {
-    revokeDownloadUrl();
-    if (verified && blob) {
-      readyDownloadUrl = URL.createObjectURL(blob);
-      readyDownloadName = sanitizeFileName(meta.name);
-      showResult({
-        verified: true,
-        fileName: meta.name,
-        message: reason,
-        hashText: actualHash,
-        allowSave: true,
-      });
+    transferProgressBox.hidden = true;
+    receivedCounter += 1;
+    const downloadUrl = verified && blob ? URL.createObjectURL(blob) : null;
+
+    receivedEntries.unshift({
+      id: `rx-${Date.now()}-${receivedCounter}`,
+      name: sanitizeFileName(meta.name),
+      size: meta.size,
+      verified,
+      reason,
+      actualHash: actualHash || '',
+      downloadUrl,
+    });
+
+    refreshReceivedUi();
+    if (verified) {
       showBanner(`Received and verified "${meta.name}" (SHA-256 matched).`);
     } else {
-      showResult({
-        verified: false,
-        fileName: meta.name,
-        message: reason,
-        hashText: actualHash || 'Verification failed',
-        allowSave: false,
-      });
-      showBanner(`Integrity check failed for "${meta.name}". File was not saved.`, true);
+      showBanner(`Integrity check failed for "${meta.name}". Corrupted file discarded.`, true);
     }
   },
   onDeclined(msg) {
-    resetFilePanel();
+    transferProgressBox.hidden = true;
     showBanner(msg);
   },
   onCancelled(msg) {
-    resetFilePanel();
+    hideActiveTransferWidgets();
     showBanner(msg);
   },
   onText(text) {
@@ -336,7 +383,6 @@ transfer = new TransferEngine(signaling, {
     }
   },
   onError(msg) {
-    resetFilePanel();
     showBanner(msg, true);
   },
 });
@@ -350,8 +396,12 @@ function showErrorState(message) {
 function returnToIdle() {
   signaling.destroy();
   transfer.reset();
-  revokeDownloadUrl();
-  resetFilePanel();
+  revokeAllReceivedUrls();
+  receivedEntries = [];
+  refreshReceivedUi();
+  hideActiveTransferWidgets();
+  sizeWarningBox.hidden = true;
+  pendingWarningFiles = [];
   snippetsList.replaceChildren();
   snippetsWrap.hidden = true;
   activeRoomCode = '';
@@ -393,28 +443,50 @@ function startJoinSession(rawCode) {
   }
 }
 
-function handleSelectedFile(file) {
-  if (!file) return;
-  hideBanner();
+/**
+ * Handles one or more selected/dropped files safely:
+ * - Rejects >100 MB per file immediately
+ * - Holds 50-100 MB files for explicit non-blocking confirmation
+ * - Immediately appends <=50 MB files to the live send queue
+ */
+function handleSelectedFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
 
-  if (file.size > HARD_LIMIT_BYTES) {
-    showBanner(
-      `"${sanitizeFileName(file.name)}" is ${formatBytes(file.size)} — over the 100 MB limit.`,
-      true,
-    );
-    inputFile.value = '';
-    return;
+  const rejected = [];
+  const warningFiles = [];
+  const safeFiles = [];
+
+  for (const file of files) {
+    if (file.size > HARD_LIMIT_BYTES) {
+      rejected.push(`${sanitizeFileName(file.name)} (${formatBytes(file.size)})`);
+    } else if (file.size >= SOFT_WARNING_BYTES) {
+      warningFiles.push(file);
+    } else {
+      safeFiles.push(file);
+    }
   }
 
-  if (file.size >= SOFT_WARNING_BYTES) {
-    pendingWarningFile = file;
-    sizeWarningText.textContent = `Large file warning: "${sanitizeFileName(file.name)}" (${formatBytes(file.size)})`;
+  if (safeFiles.length > 0) {
+    transfer.enqueueFiles(safeFiles);
+  }
+
+  if (rejected.length > 0) {
+    showBanner(`Skipped over-limit (>100 MB): ${rejected.join(', ')}.`, true);
+  }
+
+  if (warningFiles.length > 0) {
+    pendingWarningFiles = pendingWarningFiles.concat(warningFiles);
+    const totalWarnBytes = pendingWarningFiles.reduce((sum, f) => sum + f.size, 0);
+    sizeWarningText.textContent = `Large file warning: ${pendingWarningFiles.length} file(s) ≥ 50 MB (${formatBytes(totalWarnBytes)} total).`;
     sizeWarningBox.hidden = false;
-    return;
   }
 
-  transfer.offerFile(file);
+  inputFile.value = '';
 }
+
+// Cleanup any lingering Object URLs when tab closes
+window.addEventListener('beforeunload', revokeAllReceivedUrls);
 
 // Event bindings
 btnModeSend.addEventListener('click', () => {
@@ -461,7 +533,7 @@ joinForm.addEventListener('submit', (e) => {
 tabFile.addEventListener('click', () => switchSubtab('file'));
 tabText.addEventListener('click', () => switchSubtab('text'));
 
-// Drag & Drop / File Picker
+// Drag & Drop / Multi-file Picker
 dropZone.addEventListener('click', () => inputFile.click());
 dropZone.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') {
@@ -479,24 +551,22 @@ dropZone.addEventListener('dragleave', () => {
 dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('is-dragover');
-  const file = e.dataTransfer?.files?.[0];
-  handleSelectedFile(file);
+  handleSelectedFiles(e.dataTransfer?.files);
 });
 
 inputFile.addEventListener('change', (e) => {
-  const file = e.target.files?.[0];
-  handleSelectedFile(file);
+  handleSelectedFiles(e.target.files);
 });
 
 btnWarnProceed.addEventListener('click', () => {
-  const file = pendingWarningFile;
-  pendingWarningFile = null;
+  const files = pendingWarningFiles;
+  pendingWarningFiles = [];
   sizeWarningBox.hidden = true;
-  if (file) transfer.offerFile(file);
+  if (files.length > 0) transfer.enqueueFiles(files);
 });
 
 btnWarnCancel.addEventListener('click', () => {
-  pendingWarningFile = null;
+  pendingWarningFiles = [];
   sizeWarningBox.hidden = true;
   inputFile.value = '';
 });
@@ -506,29 +576,34 @@ btnAcceptFile.addEventListener('click', () => {
   transfer.acceptIncoming();
 });
 
+btnAcceptBatch.addEventListener('click', () => {
+  hideBanner();
+  transfer.acceptAllInBatch();
+});
+
 btnDeclineFile.addEventListener('click', () => {
   transfer.declineIncoming();
-  resetFilePanel();
+  incomingConsentBox.hidden = true;
   showBanner('File offer declined.');
 });
 
 btnCancelTransfer.addEventListener('click', () => {
-  transfer.cancel();
+  transfer.cancelCurrent();
 });
 
-btnSaveFile.addEventListener('click', () => {
-  if (!readyDownloadUrl) return;
-  const a = document.createElement('a');
-  a.href = readyDownloadUrl;
-  a.download = readyDownloadName || 'download.bin';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+btnClearFinishedQueue.addEventListener('click', () => {
+  transfer.clearFinishedQueue();
 });
 
-btnResetTransfer.addEventListener('click', () => {
-  hideBanner();
-  resetFilePanel();
+btnClearReceived.addEventListener('click', () => {
+  if (receivedEntries.length === 0) return;
+  if (!window.confirm('Clear all received files from this session list? Make sure you saved any files you need.')) {
+    return;
+  }
+  revokeAllReceivedUrls();
+  receivedEntries = [];
+  refreshReceivedUi();
+  showBanner('Cleared all received files and freed browser memory.');
 });
 
 textForm.addEventListener('submit', (e) => {

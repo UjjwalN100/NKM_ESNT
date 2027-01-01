@@ -114,6 +114,18 @@ export function validateControlMessage(raw) {
       if (!Number.isFinite(size) || size < 0) return null;
       const sha256 =
         typeof raw.sha256 === 'string' && SHA256_HEX_RE.test(raw.sha256) ? raw.sha256 : '';
+      const batchId =
+        typeof raw.batchId === 'string'
+          ? raw.batchId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+          : '';
+      const rawBatchCount = Number(raw.batchCount);
+      const batchCount =
+        batchId && Number.isInteger(rawBatchCount) && rawBatchCount > 0 ? rawBatchCount : 1;
+      const rawBatchTotalBytes = Number(raw.batchTotalBytes);
+      const batchTotalBytes =
+        batchId && Number.isFinite(rawBatchTotalBytes) && rawBatchTotalBytes >= 0
+          ? Math.floor(rawBatchTotalBytes)
+          : Math.floor(size);
       return {
         type: 'offer',
         id: String(raw.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
@@ -121,6 +133,9 @@ export function validateControlMessage(raw) {
         size: Math.floor(size),
         mime: sanitizeMimeType(raw.mime),
         sha256,
+        batchId,
+        batchCount,
+        batchTotalBytes,
       };
     }
     case 'accept':

@@ -41,6 +41,11 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-13` | **Invalid Room Code** | Tab B enters `ZZZZZZ` and clicks **Connect to Peer**. | Shows clear *"Code not found or sender already left"* error and **Start Over**. | [ ] |
 | `QA-14` | **Desktop & Mobile Responsive** | Check at `1440×900` and `390×844` (DevTools or real phone). | Sky Blue `#38BDF8` accent has dark `#07080A` readable text; mint `#2BD999` used only for Connected/Verified; no horizontal overflow. | [ ] |
 | `QA-15` | **Offline / Broker Unavailable** | Disable network / block `unpkg.com` in DevTools → reload and click **Send**. | Clear plain-language error shown instead of blank screen or uncaught exception. | [ ] |
+| `QA-16` | **Multi-File Queue & Append-While-Sending (v1.1)** | Select/drop 3 files together, then drop a 4th while file #1 is sending. | Files send strictly sequentially (`Queued → Awaiting Consent → Sending % → Sent`); file #4 appends cleanly without overwriting active transfer. | [ ] |
+| `QA-17` | **Remove Queued Item & Resilience (v1.1)** | Remove a `Queued` item before it sends; decline one file in a batch. | Removed item disappears cleanly; declined file shows `Declined` and queue advances automatically to the next file. | [ ] |
+| `QA-18` | **Batch Accept & Auto-Reset (v1.1)** | Send a 3-file batch → Receiver clicks **Accept all 3 files (size)**. Then send a new standalone file. | First 3 files auto-accept sequentially (still enforcing `100 MB` per-file limit). Next standalone file prompts for consent again. | [ ] |
+| `QA-19` | **Received Files List & Dismiss Cleanup (v1.1)** | Receive 2+ files, click **Dismiss** on one, then **Clear All** (with confirm). | Nothing overwrites prior files; corrupt/mismatch entries have no **Save File** button; dismissed/cleared items disappear and Object URLs are revoked. | [ ] |
+| `QA-20` | **150 MB Mobile RAM Warning (v1.1)** | Receive unsaved verified files totaling `>= 150 MB` (e.g., two `80 MB` files). | Non-blocking amber memory warning appears reminding the user to save & dismiss older files; disappears once total drops below `150 MB`. | [ ] |
 
 ---
 
