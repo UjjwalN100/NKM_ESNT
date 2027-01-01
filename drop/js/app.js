@@ -310,6 +310,14 @@ const signaling = new SignalingClient({
     pendingWarningFiles = [];
     showView(VIEW_STATE.CONNECTED);
   },
+  onReconnecting() {
+    setStatus('connecting', 'Reconnecting…');
+    showBanner('Connection briefly interrupted — trying to reconnect…');
+  },
+  onReconnected() {
+    setStatus('connected', 'Connected');
+    hideBanner();
+  },
   onData(data) {
     transfer?.handleRawData(data);
   },
