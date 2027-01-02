@@ -120,6 +120,8 @@ const snippetsList = document.getElementById('snippets-list');
 const errorMessageEl = document.getElementById('error-message');
 const btnErrorReconnect = document.getElementById('btn-error-reconnect');
 const btnErrorRetry = document.getElementById('btn-error-retry');
+const btnInstallApp = document.getElementById('btn-install-app');
+const iosInstallHint = document.getElementById('ios-install-hint');
 
 // Runtime state
 let activeRoomCode = '';
@@ -813,6 +815,13 @@ function handleWakeRecovery() {
 }
 
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    // Always stop camera tracks immediately when tab goes to background
+    if (qrScanner.isActive()) {
+      stopQrScanner();
+    }
+    return;
+  }
   if (document.visibilityState === 'visible') {
     handleWakeRecovery();
   }
@@ -1037,15 +1046,23 @@ textForm.addEventListener('submit', (e) => {
   }
 });
 
-// Auto-fill & join when opened via ?room=CODE link, OR auto-resume from sessionStorage
+// Auto-fill & join when opened via ?room=CODE link, auto-open camera on ?action=scan,
+// OR auto-resume from sessionStorage
 const urlParams = new URLSearchParams(window.location.search);
 const initialRoom = normalizeRoomCode(urlParams.get('room'));
+const initialAction = urlParams.get('action');
 if (initialRoom.length >= 4) {
   // Always clear stale sessionStorage so an old room never hijacks a fresh QR scan
   clearRoomSession();
   inputRoomCode.value = initialRoom;
   showView(VIEW_STATE.RECEIVER_JOIN);
   startJoinSession(initialRoom);
+} else if (initialAction === 'scan') {
+  clearRoomSession();
+  showView(VIEW_STATE.RECEIVER_JOIN);
+  window.setTimeout(() => {
+    btnScanQr.click();
+  }, 100);
 } else {
   const savedSession = loadRoomSession();
   if (savedSession) {
@@ -1061,4 +1078,51 @@ if (initialRoom.length >= 4) {
       scheduleAutoResume();
     }
   }
+}
+
+// PWA Install Prompt (Android Chrome) & subtle iOS Safari Add-to-Home-Screen hint
+let deferredInstallPrompt = null;
+const isStandalone =
+  window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIosSafari =
+  /iPad|iPhone|iPod/.test(navigator.userAgent || '') &&
+  /Safari/.test(navigator.userAgent || '') &&
+  !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent || '');
+
+if (isIosSafari && !isStandalone && iosInstallHint) {
+  iosInstallHint.hidden = false;
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  if (isStandalone) return;
+  deferredInstallPrompt = e;
+  if (btnInstallApp) btnInstallApp.hidden = false;
+});
+
+btnInstallApp?.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  try {
+    await deferredInstallPrompt.userChoice;
+  } catch {
+    // Ignore dismissed choice errors.
+  }
+  deferredInstallPrompt = null;
+  btnInstallApp.hidden = true;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (btnInstallApp) btnInstallApp.hidden = true;
+  if (iosInstallHint) iosInstallHint.hidden = true;
+});
+
+// Safe Service Worker registration (static app shell only; never caches PeerJS/WebRTC)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+      // Non-fatal if browser blocks SW registration.
+    });
+  });
 }

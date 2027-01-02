@@ -1,32 +1,41 @@
 import { normalizeRoomCode } from './security.js';
 
+const ROOM_CODE_STRICT_RE = /^[A-Z0-9]{6}$/;
+
 /**
- * Safely extracts a valid pairing code from either a full NKM Drop URL
- * (e.g. https://ujjwaln100.github.io/NKM_ESNT/drop/?room=K7M4P2)
- * or a plain alphanumeric room code (e.g. K7M4P2).
- * Rejects javascript:, data:, and unrelated payloads.
+ * Strictly extracts a valid 6-character NKM Drop room code from either:
+ * 1. A matching same-origin & same-path URL containing ?room=<6-char code>, OR
+ * 2. A plain 6-character room code (e.g. K7M4P2).
+ * Rejects arbitrary external URLs (https://evil.com), javascript:, data:, etc.
  */
-export function extractRoomCodeFromQr(rawText) {
+export function extractRoomCodeFromQr(rawText, locationObj = globalThis.location) {
   if (typeof rawText !== 'string') return '';
   const trimmed = rawText.trim();
   if (!trimmed || trimmed.length > 512) return '';
 
-  // Case 1: Try parsing as http/https URL and read ?room= query param
+  // Case 1: URL — must strictly match current origin + pathname (never navigate externally)
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      if (locationObj && locationObj.origin && locationObj.pathname) {
+        const normalizePath = (p) => (p.endsWith('/index.html') ? p.slice(0, -10) : p);
+        if (parsed.origin !== locationObj.origin) return '';
+        if (normalizePath(parsed.pathname) !== normalizePath(locationObj.pathname)) return '';
+      } else {
+        return '';
+      }
       const room = normalizeRoomCode(parsed.searchParams.get('room'));
-      return room.length >= 4 ? room : '';
+      return ROOM_CODE_STRICT_RE.test(room) ? room : '';
     } catch {
       return '';
     }
   }
 
-  // Case 2: Plain room code only (4–8 alphanumeric chars)
-  if (/^[a-zA-Z0-9-]{4,8}$/.test(trimmed)) {
-    const clean = normalizeRoomCode(trimmed);
-    return clean.length >= 4 ? clean : '';
+  // Case 2: Plain 6-character room code only
+  const clean = normalizeRoomCode(trimmed);
+  if (/^[a-zA-Z0-9-]{6,8}$/.test(trimmed) && ROOM_CODE_STRICT_RE.test(clean)) {
+    return clean;
   }
 
   return '';
