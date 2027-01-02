@@ -109,10 +109,14 @@ const snippetsList = document.getElementById('snippets-list');
 
 // Error recovery
 const errorMessageEl = document.getElementById('error-message');
+const btnErrorReconnect = document.getElementById('btn-error-reconnect');
 const btnErrorRetry = document.getElementById('btn-error-retry');
 
 // Runtime state
 let activeRoomCode = '';
+let lastRoomCode = '';
+let lastIsHost = false;
+let wakeLockSentinel = null;
 let pairingUrl = '';
 let pendingWarningFiles = [];
 let idRetryCount = 0;
@@ -161,14 +165,42 @@ function setDirectionIndicator(direction) {
   }
 }
 
-function showBanner(msg, isError = false) {
+function showBanner(msg, variant = 'info') {
   bannerText.textContent = msg;
+  const isError = variant === true || variant === 'error';
+  const isWarn = variant === 'warn';
   banner.classList.toggle('banner-error', isError);
+  banner.classList.toggle('banner-warn', isWarn);
   banner.hidden = false;
 }
 
 function hideBanner() {
   banner.hidden = true;
+}
+
+async function acquireWakeLock() {
+  if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+  if (document.visibilityState !== 'visible') return;
+  if (wakeLockSentinel && !wakeLockSentinel.released) return;
+  try {
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  } catch {
+    // Gracefully ignored if battery saver / browser policy blocks wake lock.
+    wakeLockSentinel = null;
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLockSentinel) return;
+  try {
+    await wakeLockSentinel.release();
+  } catch {
+    // Ignore release errors.
+  }
+  wakeLockSentinel = null;
 }
 
 function revokeAllReceivedUrls() {
@@ -311,30 +343,35 @@ const signaling = new SignalingClient({
   },
   onConnected() {
     hideBanner();
+    lastRoomCode = activeRoomCode;
     activeRoomCodeEl.textContent = activeRoomCode;
     setStatus('connected', 'Connected');
     hideActiveTransferWidgets();
     sizeWarningBox.hidden = true;
     pendingWarningFiles = [];
     showView(VIEW_STATE.CONNECTED);
+    acquireWakeLock();
   },
   onReconnecting() {
     setStatus('connecting', 'Reconnecting…');
-    showBanner('Connection briefly interrupted — trying to reconnect…');
+    showBanner('Connection paused / Reconnecting… keep both tabs open.', 'warn');
   },
   onReconnected() {
     setStatus('connected', 'Connected');
     hideBanner();
+    acquireWakeLock();
   },
   onData(data) {
     transfer?.handleRawData(data);
   },
-  onClose() {
+  onClose(reason) {
+    releaseWakeLock();
     transfer?.handleDisconnect();
     hideActiveTransferWidgets();
-    showErrorState('The other peer disconnected or closed their tab.');
+    showErrorState(reason || 'The other peer disconnected or closed their tab.');
   },
   onError(message) {
+    releaseWakeLock();
     transfer?.handleDisconnect();
     hideActiveTransferWidgets();
     showErrorState(message);
@@ -436,12 +473,17 @@ transfer = new TransferEngine(signaling, {
 
 function showErrorState(message) {
   errorMessageEl.textContent = message;
+  btnErrorReconnect.hidden = !lastRoomCode;
   setStatus('error', 'Disconnected');
   showView(VIEW_STATE.ERROR);
 }
 
-function returnToIdle() {
+function returnToIdle({ sendByeSignal = false } = {}) {
   stopQrScanner();
+  releaseWakeLock();
+  if (sendByeSignal) {
+    signaling.sendBye();
+  }
   signaling.destroy();
   transfer.reset();
   revokeAllReceivedUrls();
@@ -453,6 +495,7 @@ function returnToIdle() {
   snippetsList.replaceChildren();
   snippetsWrap.hidden = true;
   activeRoomCode = '';
+  lastRoomCode = '';
   pairingUrl = '';
   idRetryCount = 0;
   setStatus('idle', 'Ready');
@@ -468,6 +511,8 @@ function startHostSession(code = generatePairingCode()) {
     );
   }
   activeRoomCode = code;
+  lastRoomCode = code;
+  lastIsHost = true;
   transfer.setRole(true);
   setStatus('connecting', 'Starting…');
   try {
@@ -485,6 +530,8 @@ function startJoinSession(rawCode) {
     return;
   }
   activeRoomCode = code;
+  lastRoomCode = code;
+  lastIsHost = false;
   transfer.setRole(false);
   setStatus('connecting', 'Connecting…');
   try {
@@ -532,7 +579,17 @@ function handleSelectedFiles(fileList) {
 
 window.addEventListener('beforeunload', () => {
   stopQrScanner();
+  releaseWakeLock();
   revokeAllReceivedUrls();
+});
+
+// Wake-up recovery when phone unlocks or user returns from Gallery/Files picker
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!views[VIEW_STATE.CONNECTED].hidden) {
+    acquireWakeLock();
+    signaling.attemptRecovery();
+  }
 });
 
 // Close any expanded inline image preview with Escape
@@ -561,10 +618,22 @@ btnModeReceive.addEventListener('click', () => {
   inputRoomCode.focus();
 });
 
-btnSenderCancel.addEventListener('click', returnToIdle);
-btnReceiverCancel.addEventListener('click', returnToIdle);
-btnDisconnect.addEventListener('click', returnToIdle);
-btnErrorRetry.addEventListener('click', returnToIdle);
+btnSenderCancel.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
+btnReceiverCancel.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
+btnDisconnect.addEventListener('click', () => returnToIdle({ sendByeSignal: true }));
+btnErrorReconnect.addEventListener('click', () => {
+  if (!lastRoomCode) {
+    returnToIdle({ sendByeSignal: false });
+    return;
+  }
+  hideBanner();
+  if (lastIsHost) {
+    startHostSession(lastRoomCode);
+  } else {
+    startJoinSession(lastRoomCode);
+  }
+});
+btnErrorRetry.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
 bannerClose.addEventListener('click', hideBanner);
 
 btnCopyCode.addEventListener('click', async () => {

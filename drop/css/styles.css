@@ -157,6 +157,12 @@ body {
   border-bottom-color: rgba(248, 113, 113, 0.4);
 }
 
+.banner.banner-warn {
+  background-color: var(--warn-bg);
+  color: #fde68a;
+  border-bottom-color: rgba(245, 158, 11, 0.45);
+}
+
 .banner-close {
   border: none;
   background: transparent;

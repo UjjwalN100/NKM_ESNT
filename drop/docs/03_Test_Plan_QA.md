@@ -53,6 +53,7 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-25` | **SVG / HTML / PDF Blocked from Preview (v1.3)** | Receive an `.svg`, `.html`, or `.pdf` file. | Shows filename + `Verified (SHA-256)` + `Save File`, with **NO** thumbnail preview. | [ ] |
 | `QA-26` | **Spoofed SVG Labeled `image/png` Blocked (v1.3)** | Send SVG XML bytes declared with MIME `image/png`. | Magic-byte check rejects preview (`previewMime === ''`); no thumbnail rendered. | [ ] |
 | `QA-27` | **25 MB Preview RAM Guard (v1.3)** | Receive a valid PNG/JPG larger than `25 MB`. | Auto-preview skipped; filename, `Verified (SHA-256)`, and `Save File` still work normally. | [ ] |
+| `QA-28` | **60s Idle + Screen Lock Recovery (v1.3.1)** | Pair Laptop ↔ Phone → wait 60s idle (or lock phone briefly / open Gallery picker) → unlock & return. | Stays `Connected` via Wake Lock + 5s heartbeat + 35s ICE grace window (amber `"Connection paused / Reconnecting…"` if transient blip). If grace expires, **`Reconnect to Room`** resumes the same room code in one tap. | [ ] |
 
 ---
 

@@ -8,14 +8,19 @@ const ICE_CONFIG = {
 };
 
 export const HEARTBEAT_INTERVAL_MS = 5000; // 5s keep-alive ping
-export const ICE_DISCONNECT_GRACE_MS = 8000; // 8s grace window for mobile backgrounding / NAT blips
+export const ICE_DISCONNECT_GRACE_MS = 35000; // 35s grace window for mobile screen auto-lock / NAT blips
 
-function parseHeartbeatPacket(data) {
+function parseSignalingControlPacket(data) {
   if (typeof data !== 'string' || data.length > 64) return null;
-  if (!data.includes('"ping"') && !data.includes('"pong"')) return null;
+  if (!data.includes('"ping"') && !data.includes('"pong"') && !data.includes('"bye"')) {
+    return null;
+  }
   try {
     const parsed = JSON.parse(data);
-    if (parsed && (parsed.type === 'ping' || parsed.type === 'pong')) {
+    if (
+      parsed &&
+      (parsed.type === 'ping' || parsed.type === 'pong' || parsed.type === 'bye')
+    ) {
       return parsed.type;
     }
   } catch {
@@ -29,7 +34,9 @@ function parseHeartbeatPacket(data) {
  * Includes:
  * 1. Strict active-connection identity guards (stale events never kill a live session).
  * 2. 5s DataChannel ping/pong keep-alive heartbeat + broker auto-reconnect.
- * 3. Transient ICE 'disconnected' grace window (8s) for mobile file-picker backgrounding.
+ * 3. 35s transient ICE 'disconnected' grace window for mobile screen auto-lock.
+ * 4. Explicit 'bye' packet for instant clean disconnect.
+ * 5. Wake-up recovery helper (peer.reconnect + pc.restartIce when supported).
  */
 export class SignalingClient {
   constructor(handlers = {}) {
@@ -41,6 +48,7 @@ export class SignalingClient {
     this.iceGraceTimer = null;
     this.reconnecting = false;
     this.destroyed = false;
+    this.lastHeartbeatAt = 0;
     this._boundIceListener = null;
     this._boundPc = null;
   }
@@ -86,6 +94,7 @@ export class SignalingClient {
 
   _startHeartbeat(conn) {
     this._clearHeartbeat();
+    this.lastHeartbeatAt = Date.now();
     this.heartbeatTimer = globalThis.setInterval(() => {
       if (this.destroyed || this.conn !== conn || !conn.open) {
         this._clearHeartbeat();
@@ -93,10 +102,56 @@ export class SignalingClient {
       }
       try {
         conn.send(JSON.stringify({ type: 'ping' }));
-      } catch {
-        // Ignore transient send error; ICE / close handler will reconcile state.
+      } catch (err) {
+        console.debug?.('[NKM Drop] heartbeat send failed:', err?.message || err);
       }
     }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  /**
+   * Called on tab/screen wake-up (visibilitychange -> 'visible').
+   * Reconnects the PeerJS signaling socket if needed and tries pc.restartIce()
+   * when ICE is transiently disconnected or failed.
+   */
+  attemptRecovery() {
+    if (this.destroyed) return false;
+    let attempted = false;
+
+    try {
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+        this.peer.reconnect();
+        attempted = true;
+      }
+    } catch {
+      // Ignore broker reconnect errors.
+    }
+
+    const pc = this.conn?.peerConnection;
+    if (pc) {
+      const state = pc.iceConnectionState;
+      if (state === 'disconnected' || state === 'failed') {
+        try {
+          if (typeof pc.restartIce === 'function') {
+            pc.restartIce();
+            attempted = true;
+          }
+        } catch {
+          // Older browsers may not support restartIce().
+        }
+      }
+    }
+
+    // Also send an immediate ping to nudge NAT mappings awake after screen unlock.
+    if (this.conn && this.conn.open) {
+      try {
+        this.conn.send(JSON.stringify({ type: 'ping' }));
+        attempted = true;
+      } catch {
+        // Ignore transient send error.
+      }
+    }
+
+    return attempted;
   }
 
   _handleIceState(conn, state) {
@@ -112,6 +167,16 @@ export class SignalingClient {
     }
 
     if (state === 'disconnected' || state === 'failed') {
+      // Nudge ICE recovery immediately if supported
+      const pc = conn.peerConnection;
+      if (pc && typeof pc.restartIce === 'function') {
+        try {
+          pc.restartIce();
+        } catch {
+          // Ignore unsupported browser errors.
+        }
+      }
+
       if (this.iceGraceTimer) return; // Grace timer already running
       this.reconnecting = true;
       this._emit('onReconnecting');
@@ -126,7 +191,7 @@ export class SignalingClient {
           return;
         }
         this._clearHeartbeat();
-        this._emit('onClose');
+        this._emit('onClose', 'Connection paused too long. Tap "Reconnect to Room" to resume.');
       }, ICE_DISCONNECT_GRACE_MS);
       return;
     }
@@ -134,7 +199,7 @@ export class SignalingClient {
     if (state === 'closed') {
       this._clearIceGraceTimer();
       this._clearHeartbeat();
-      this._emit('onClose');
+      this._emit('onClose', 'The other peer closed the room.');
     }
   }
 
@@ -154,7 +219,7 @@ export class SignalingClient {
           peer.reconnect();
         }
       } catch {
-        // Broker reconnect failed; active direct P2P DataChannel may still stay alive.
+        // Broker reconnect failed; direct P2P DataChannel may still stay alive.
       }
     });
   }
@@ -195,7 +260,6 @@ export class SignalingClient {
       this.reconnecting = false;
       this._startHeartbeat(conn);
 
-      // Listen directly to RTCPeerConnection ICE state for mobile background resilience
       const pc = conn.peerConnection;
       if (pc && typeof pc.addEventListener === 'function') {
         this._boundPc = pc;
@@ -214,9 +278,9 @@ export class SignalingClient {
     conn.on('data', (data) => {
       if (this.conn !== conn) return;
 
-      // Intercept keep-alive heartbeats transparently
-      const hb = parseHeartbeatPacket(data);
-      if (hb === 'ping') {
+      const ctrl = parseSignalingControlPacket(data);
+      if (ctrl === 'ping') {
+        this.lastHeartbeatAt = Date.now();
         try {
           if (conn.open) conn.send(JSON.stringify({ type: 'pong' }));
         } catch {
@@ -224,7 +288,21 @@ export class SignalingClient {
         }
         return;
       }
-      if (hb === 'pong') {
+      if (ctrl === 'pong') {
+        this.lastHeartbeatAt = Date.now();
+        if (this.reconnecting) {
+          this._clearIceGraceTimer();
+          this.reconnecting = false;
+          this._emit('onReconnected');
+        }
+        return;
+      }
+      if (ctrl === 'bye') {
+        this._clearConnectTimer();
+        this._clearHeartbeat();
+        this._clearIceGraceTimer();
+        this._detachIceListener();
+        this._emit('onClose', 'The other peer left the room.');
         return;
       }
 
@@ -237,7 +315,7 @@ export class SignalingClient {
       this._clearHeartbeat();
       this._clearIceGraceTimer();
       this._detachIceListener();
-      this._emit('onClose');
+      this._emit('onClose', 'The other peer disconnected or closed their tab.');
     });
 
     conn.on('error', () => {
@@ -246,10 +324,22 @@ export class SignalingClient {
       this._clearHeartbeat();
       this._clearIceGraceTimer();
       this._detachIceListener();
-      this._emit('onError', 'Peer connection error. Try starting a new session.');
+      this._emit('onError', 'Peer connection error. Tap "Reconnect to Room" to try again.');
     });
 
     return true;
+  }
+
+  /**
+   * Sends an explicit graceful disconnect signal before tearing down the socket.
+   */
+  sendBye() {
+    if (!this.conn || !this.conn.open) return;
+    try {
+      this.conn.send(JSON.stringify({ type: 'bye' }));
+    } catch {
+      // Ignore send errors during teardown.
+    }
   }
 
   /**
@@ -273,7 +363,6 @@ export class SignalingClient {
 
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
-      // Single 1-to-1 room: reject extra peers if already open OR currently connecting.
       if (this.conn && this.conn !== conn) {
         try {
           conn.close();
@@ -292,7 +381,6 @@ export class SignalingClient {
       if (type === 'unavailable-id') {
         this._emit('onIdTaken');
       } else if (type === 'network' || type === 'server-error' || type === 'socket-error') {
-        // Keep active direct P2P session alive if only the signaling socket blipped
         if (this.conn && this.conn.open) return;
         this._emit(
           'onError',
