@@ -533,6 +533,11 @@ export class SignalingClient {
     return this.conn?.dataChannel || null;
   }
 
+  getMaxMessageSize() {
+    const size = this.conn?.peerConnection?.sctp?.maxMessageSize;
+    return Number.isFinite(size) && size > 0 ? size : 0;
+  }
+
   destroy() {
     this.destroyed = true;
     this.reconnecting = false;

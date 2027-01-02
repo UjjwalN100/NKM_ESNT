@@ -131,6 +131,8 @@ let resumeAttempt = 0;
 let resumeTimer = null;
 let resumeActive = false;
 let isExplicitLeave = false;
+let speedSamples = [];
+let lastProgressDir = '';
 let pendingWarningFiles = [];
 let idRetryCount = 0;
 let receivedCounter = 0;
@@ -295,16 +297,54 @@ function hideActiveTransferWidgets() {
   setDirectionIndicator('idle');
 }
 
+function formatEta(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return `~${Math.ceil(seconds)}s left`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.ceil(seconds % 60);
+  return `~${mins}m ${secs}s left`;
+}
+
 function showProgress(direction, name, bytes, total) {
   incomingConsentBox.hidden = true;
   transferProgressBox.hidden = false;
+
+  const now = Date.now();
+  if (direction !== lastProgressDir || bytes === 0) {
+    speedSamples = [];
+    lastProgressDir = direction;
+  }
+  speedSamples.push({ t: now, b: bytes });
+  // Keep 2.5-second rolling window for smooth MB/s & ETA
+  const cutoff = now - 2500;
+  while (speedSamples.length > 2 && speedSamples[0].t < cutoff) {
+    speedSamples.shift();
+  }
+
+  let speedText = '';
+  let etaText = '';
+  if (speedSamples.length >= 2) {
+    const first = speedSamples[0];
+    const last = speedSamples[speedSamples.length - 1];
+    const dt = (last.t - first.t) / 1000;
+    const db = last.b - first.b;
+    if (dt >= 0.15 && db > 0) {
+      const bytesPerSec = db / dt;
+      speedText = `${formatBytes(bytesPerSec)}/s`;
+      const remaining = Math.max(0, total - bytes);
+      if (remaining > 0) etaText = formatEta(remaining / bytesPerSec);
+    }
+  }
 
   const pct = total > 0 ? Math.min(100, Math.round((bytes / total) * 100)) : 100;
   transferLabel.textContent = `${direction === 'send' ? 'Sending' : 'Receiving'} ${name}`;
   transferPercent.textContent = `${pct}%`;
   progressFill.style.width = `${pct}%`;
   progressBarWrap.setAttribute('aria-valuenow', String(pct));
-  transferBytes.textContent = `${formatBytes(bytes)} / ${formatBytes(total)}`;
+  const metaParts = [`${formatBytes(bytes)} / ${formatBytes(total)}`];
+  if (speedText) metaParts.push(speedText);
+  if (etaText) metaParts.push(etaText);
+  transferBytes.textContent = metaParts.join(' · ');
 }
 
 function appendSnippet(direction, text) {
@@ -580,6 +620,14 @@ transfer = new TransferEngine(signaling, {
     if (direction === 'send' && latestQueueSnapshot.length > 0) {
       refreshQueueUi(latestQueueSnapshot);
     }
+  },
+  onVerifying(meta) {
+    transferProgressBox.hidden = false;
+    transferLabel.textContent = `Verifying SHA-256 for "${meta.name}"…`;
+    transferPercent.textContent = '100%';
+    progressFill.style.width = '100%';
+    progressBarWrap.setAttribute('aria-valuenow', '100');
+    transferBytes.textContent = `${formatBytes(meta.size)} · Checking integrity…`;
   },
   onSendComplete(meta) {
     transferProgressBox.hidden = true;

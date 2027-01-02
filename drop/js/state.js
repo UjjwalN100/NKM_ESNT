@@ -1,9 +1,13 @@
 export const ROOM_CODE_LENGTH = 6;
 export const PEER_ID_PREFIX = 'nkm-drop-v1-';
 
-export const CHUNK_SIZE = 64 * 1024; // 64 KB chunks
-export const BUFFERED_HIGH_WATER_MARK = 1024 * 1024; // 1 MB backpressure pause
-export const BUFFERED_LOW_WATER_MARK = 256 * 1024; // 256 KB resume threshold
+export const CHUNK_SIZE = 64 * 1024; // 64 KB default fallback chunk size
+export const MIN_CHUNK_SIZE = 16 * 1024; // 16 KB lower bound (unless SCTP max is smaller)
+export const MAX_CHUNK_SIZE = 128 * 1024; // 128 KB upper bound for PeerJS raw ArrayBuffer
+export const READ_WINDOW_BYTES = 2 * 1024 * 1024; // 2 MB bounded read-ahead window (mobile RAM-safe)
+export const BUFFERED_HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB backpressure pause
+export const BUFFERED_LOW_WATER_MARK = 1024 * 1024; // 1 MB resume threshold
+export const PROGRESS_THROTTLE_MS = 100; // Max ~10 progress repaints/sec
 
 export const SOFT_WARNING_BYTES = 50 * 1024 * 1024; // 50 MB non-blocking per-file warning
 export const HARD_LIMIT_BYTES = 100 * 1024 * 1024; // 100 MB hard per-file limit

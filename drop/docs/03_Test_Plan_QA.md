@@ -57,6 +57,7 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-29` | **Gallery Switch Auto-Resume (v1.3.2)** | Pair Laptop ↔ Phone → switch Phone to Gallery for ~20–30s → return to browser. | Phone auto-resumes with amber `"Resuming connection…"` (up to 5 bounded retries) and snaps back to mint `Connected` with **no QR re-scan**. Host holds the room open up to 3 minutes. | [ ] |
 | `QA-30` | **Received Files Preserved on Resume (v1.3.2)** | Receive 1–2 photos with thumbnails → pause/resume connection. | Already-completed Received Files and thumbnails stay intact; any *mid-flight* transfer is marked `Interrupted / Failed` with partial data discarded. | [ ] |
 | `QA-31` | **Explicit `Leave Room` & `session-leave` (v1.3.2)** | Click **Leave Room** on either device. | Other peer ends immediately (zero 3-minute wait), `sessionStorage` is cleared, and `ObjectURL`s are revoked. | [ ] |
+| `QA-32` | **Large File Speed & ETA (v1.3.3)** | Transfer a `25–50 MB` file on Laptop ↔ Phone over same Wi-Fi. | Smooth `MB/s` + ETA displayed, UI stays responsive, and `"Verifying SHA-256…"` appears cleanly as a separate phase before the mint `Verified` badge. | [ ] |
 
 ---
 

@@ -3,7 +3,11 @@ import {
   BUFFERED_LOW_WATER_MARK,
   CHUNK_SIZE,
   HARD_LIMIT_BYTES,
+  MAX_CHUNK_SIZE,
+  MIN_CHUNK_SIZE,
+  PROGRESS_THROTTLE_MS,
   QUEUE_STATUS,
+  READ_WINDOW_BYTES,
 } from './state.js';
 import {
   computeSha256Hex,
@@ -18,29 +22,67 @@ function isBinaryChunk(data) {
 }
 
 /**
- * Waits briefly when the underlying SCTP buffer fills up so large transfers
- * stay responsive and do not crash mobile browsers.
+ * Computes a safe WebRTC DataChannel chunk size from sctp.maxMessageSize,
+ * reserving 25% overhead headroom for SCTP/PeerJS framing.
+ * Never exceeds maxMessageSize, falls back to 64 KB if unavailable.
  */
-function waitForBufferDrain(dataChannel, isCancelled) {
+export function computeSafeChunkSize(maxMessageSize) {
+  const max = Number(maxMessageSize);
+  if (!Number.isFinite(max) || max <= 0) return CHUNK_SIZE;
+  const withHeadroom = Math.min(Math.floor(max * 0.75), Math.max(1024, Math.floor(max - 1024)));
+  if (withHeadroom < MIN_CHUNK_SIZE) {
+    return Math.max(4096, Math.min(withHeadroom, Math.floor(max)));
+  }
+  return Math.min(MAX_CHUNK_SIZE, withHeadroom);
+}
+
+function yieldOneFrame() {
   return new Promise((resolve) => {
-    if (!dataChannel || dataChannel.bufferedAmount <= BUFFERED_HIGH_WATER_MARK) {
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => resolve());
+    } else {
+      globalThis.setTimeout(resolve, 0);
+    }
+  });
+}
+
+/**
+ * Waits until bufferedAmount drops below the low watermark, OR resolves immediately
+ * if the transfer is cancelled or disconnected (via registerAbort callback).
+ */
+export function waitForBufferDrain(dataChannel, isCancelled, registerAbort) {
+  return new Promise((resolve) => {
+    if (!dataChannel || isCancelled() || dataChannel.bufferedAmount <= BUFFERED_HIGH_WATER_MARK) {
       resolve();
       return;
     }
 
     let settled = false;
+    let pollTimer = null;
+
     const finish = () => {
       if (settled) return;
       settled = true;
-      dataChannel.removeEventListener?.('bufferedamountlow', finish);
+      if (pollTimer !== null) {
+        globalThis.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      try {
+        dataChannel.removeEventListener?.('bufferedamountlow', finish);
+      } catch {
+        // Ignore cleanup errors.
+      }
+      registerAbort?.(null);
       resolve();
     };
+
+    registerAbort?.(finish);
 
     try {
       dataChannel.bufferedAmountLowThreshold = BUFFERED_LOW_WATER_MARK;
       dataChannel.addEventListener?.('bufferedamountlow', finish, { once: true });
     } catch {
-      // Fallback polling handles browsers without bufferedamountlow.
+      // Fallback polling below handles mobile WebViews without bufferedamountlow.
     }
 
     const poll = () => {
@@ -48,9 +90,9 @@ function waitForBufferDrain(dataChannel, isCancelled) {
         finish();
         return;
       }
-      window.setTimeout(poll, 25);
+      pollTimer = globalThis.setTimeout(poll, 20);
     };
-    window.setTimeout(poll, 25);
+    pollTimer = globalThis.setTimeout(poll, 20);
   });
 }
 
@@ -87,6 +129,7 @@ export class TransferEngine {
     this.sendingActive = false;
     this.cancelledCurrent = false;
     this.retryTimer = null;
+    this._abortDrainWait = null;
 
     // Receiver state
     this.incomingMeta = null;
@@ -101,6 +144,14 @@ export class TransferEngine {
 
   setRole(isHost) {
     this.isHost = Boolean(isHost);
+  }
+
+  _unblockDrainWait() {
+    if (this._abortDrainWait) {
+      const wake = this._abortDrainWait;
+      this._abortDrainWait = null;
+      wake();
+    }
   }
 
   _clearRetryTimer() {
@@ -222,6 +273,7 @@ export class TransferEngine {
       next.error = '';
       this._emitQueue();
       this.handlers.onStatus?.(`Hashing "${next.name}" (SHA-256)…`);
+      await yieldOneFrame();
 
       try {
         const fullBuffer = await next.file.arrayBuffer();
@@ -355,6 +407,7 @@ export class TransferEngine {
       const id = this.activeSendItem.transferId;
       this.cancelledCurrent = true;
       this.sendingActive = false;
+      this._unblockDrainWait();
       this._sendJson({ type: 'cancel', transferId: id });
       this._finishActiveSend(QUEUE_STATUS.CANCELLED, 'Cancelled by sender');
       this.handlers.onCancelled?.('Active transfer cancelled.');
@@ -378,6 +431,7 @@ export class TransferEngine {
     this._clearRetryTimer();
     this.cancelledCurrent = true;
     this.sendingActive = false;
+    this._unblockDrainWait();
 
     if (this.activeSendItem) {
       this.activeSendItem.status = QUEUE_STATUS.FAILED;
@@ -409,6 +463,7 @@ export class TransferEngine {
     this._clearRetryTimer();
     this.cancelledCurrent = true;
     this.sendingActive = false;
+    this._unblockDrainWait();
     this._clearBatchAutoAccept();
     this._resetIncoming();
 
@@ -582,31 +637,62 @@ export class TransferEngine {
     this._emitDirection();
 
     const dataChannel = this.signaling.getDataChannel();
+    const maxMessageSize = this.signaling.getMaxMessageSize?.() ?? 0;
+    const chunkSize = computeSafeChunkSize(maxMessageSize);
+
     let offset = 0;
+    let lastEmitMs = 0;
+    let lastPct = -1;
 
     try {
       while (offset < item.file.size) {
         if (this.cancelledCurrent || this.activeSendItem !== item) return;
 
-        await waitForBufferDrain(dataChannel, () => this.cancelledCurrent);
-        if (this.cancelledCurrent || this.activeSendItem !== item) return;
+        // Bounded 2 MB read-ahead window eliminates per-chunk async disk/IPC stalls
+        const windowEnd = Math.min(item.file.size, offset + READ_WINDOW_BYTES);
+        const windowBuffer = await item.file.slice(offset, windowEnd).arrayBuffer();
+        let innerOffset = 0;
 
-        const slice = item.file.slice(offset, offset + CHUNK_SIZE);
-        const chunkBuffer = await slice.arrayBuffer();
-        const ok = this.signaling.send(chunkBuffer);
-        if (!ok) {
-          this.handleDisconnect();
-          return;
+        while (innerOffset < windowBuffer.byteLength) {
+          if (this.cancelledCurrent || this.activeSendItem !== item) return;
+
+          if (dataChannel && dataChannel.bufferedAmount > BUFFERED_HIGH_WATER_MARK) {
+            await waitForBufferDrain(
+              dataChannel,
+              () => this.cancelledCurrent || this.activeSendItem !== item,
+              (fn) => {
+                this._abortDrainWait = fn;
+              },
+            );
+            if (this.cancelledCurrent || this.activeSendItem !== item) return;
+          }
+
+          const end = Math.min(windowBuffer.byteLength, innerOffset + chunkSize);
+          const chunk = windowBuffer.slice(innerOffset, end);
+          const ok = this.signaling.send(chunk);
+          if (!ok) {
+            this.handleDisconnect();
+            return;
+          }
+
+          innerOffset = end;
+          offset += chunk.byteLength;
+          item.progressBytes = offset;
+
+          // Throttle progress DOM updates (~100 ms or ~1%) to keep loop blazing fast
+          const now = Date.now();
+          const pct = item.size > 0 ? Math.min(100, Math.round((offset / item.size) * 100)) : 100;
+          if (offset >= item.size || now - lastEmitMs >= PROGRESS_THROTTLE_MS || pct > lastPct) {
+            lastEmitMs = now;
+            lastPct = pct;
+            this.handlers.onProgress?.({
+              direction: 'send',
+              name: item.name,
+              bytes: offset,
+              total: item.size,
+            });
+          }
         }
-
-        offset += chunkBuffer.byteLength;
-        item.progressBytes = offset;
-        this.handlers.onProgress?.({
-          direction: 'send',
-          name: item.name,
-          bytes: offset,
-          total: item.size,
-        });
       }
 
       if (this.cancelledCurrent || this.activeSendItem !== item) return;
@@ -660,12 +746,23 @@ export class TransferEngine {
     this.incomingChunks.push(buffer);
     this.incomingBytes += buffer.byteLength;
 
-    this.handlers.onProgress?.({
-      direction: 'receive',
-      name: this.incomingMeta.name,
-      bytes: this.incomingBytes,
-      total: this.incomingMeta.size,
-    });
+    const now = Date.now();
+    const total = this.incomingMeta.size;
+    const pct = total > 0 ? Math.min(100, Math.round((this.incomingBytes / total) * 100)) : 100;
+    if (
+      this.incomingBytes >= total ||
+      now - (this._lastRxEmitMs || 0) >= PROGRESS_THROTTLE_MS ||
+      pct > (this._lastRxPct ?? -1)
+    ) {
+      this._lastRxEmitMs = now;
+      this._lastRxPct = pct;
+      this.handlers.onProgress?.({
+        direction: 'receive',
+        name: this.incomingMeta.name,
+        bytes: this.incomingBytes,
+        total,
+      });
+    }
   }
 
   async _finalizeIncoming(doneMsg) {
@@ -694,6 +791,10 @@ export class TransferEngine {
       this._processNextInQueue();
       return;
     }
+
+    // Separate hash phase visibly from network transfer phase
+    this.handlers.onVerifying?.(meta);
+    await yieldOneFrame();
 
     let blob = new Blob(chunks, { type: meta.mime });
     let actualHash = '';
