@@ -183,7 +183,17 @@
             <span id="direction-pill" class="direction-pill" hidden></span>
           </p>
         </div>
-        <button type="button" id="btn-disconnect" class="btn btn-danger-outline btn-compact">Disconnect</button>
+        <button type="button" id="btn-disconnect" class="btn btn-danger-outline btn-compact">Leave Room</button>
+      </div>
+
+      <!-- Calm Resume / Host Pause Inline Card (preserves Received Files underneath) -->
+      <div id="resume-box" class="inline-card inline-card-warn transfer-banner" hidden>
+        <p id="resume-text" class="inline-card-title">Resuming connection…</p>
+        <p id="resume-sub" class="helper-text">Your received files and thumbnails stay safe right below.</p>
+        <div class="action-row">
+          <button type="button" id="btn-retry-resume" class="btn btn-primary btn-compact" hidden>Retry Resume</button>
+          <button type="button" id="btn-resume-leave" class="btn btn-danger-outline btn-compact">Leave Room</button>
+        </div>
       </div>
 
       <!-- Active Transfer Progress (shared indicator for active send or receive) -->

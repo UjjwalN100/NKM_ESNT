@@ -54,6 +54,9 @@ Open `http://localhost:8080` in **two separate browser tabs or devices** (e.g., 
 | `QA-26` | **Spoofed SVG Labeled `image/png` Blocked (v1.3)** | Send SVG XML bytes declared with MIME `image/png`. | Magic-byte check rejects preview (`previewMime === ''`); no thumbnail rendered. | [ ] |
 | `QA-27` | **25 MB Preview RAM Guard (v1.3)** | Receive a valid PNG/JPG larger than `25 MB`. | Auto-preview skipped; filename, `Verified (SHA-256)`, and `Save File` still work normally. | [ ] |
 | `QA-28` | **60s Idle + Screen Lock Recovery (v1.3.1)** | Pair Laptop ↔ Phone → wait 60s idle (or lock phone briefly / open Gallery picker) → unlock & return. | Stays `Connected` via Wake Lock + 5s heartbeat + 35s ICE grace window (amber `"Connection paused / Reconnecting…"` if transient blip). If grace expires, **`Reconnect to Room`** resumes the same room code in one tap. | [ ] |
+| `QA-29` | **Gallery Switch Auto-Resume (v1.3.2)** | Pair Laptop ↔ Phone → switch Phone to Gallery for ~20–30s → return to browser. | Phone auto-resumes with amber `"Resuming connection…"` (up to 5 bounded retries) and snaps back to mint `Connected` with **no QR re-scan**. Host holds the room open up to 3 minutes. | [ ] |
+| `QA-30` | **Received Files Preserved on Resume (v1.3.2)** | Receive 1–2 photos with thumbnails → pause/resume connection. | Already-completed Received Files and thumbnails stay intact; any *mid-flight* transfer is marked `Interrupted / Failed` with partial data discarded. | [ ] |
+| `QA-31` | **Explicit `Leave Room` & `session-leave` (v1.3.2)** | Click **Leave Room** on either device. | Other peer ends immediately (zero 3-minute wait), `sessionStorage` is cleared, and `ObjectURL`s are revoked. | [ ] |
 
 ---
 

@@ -369,6 +369,42 @@ export class TransferEngine {
     }
   }
 
+  /**
+   * Marks only any currently mid-flight transfer as Interrupted / Failed during
+   * a transient mobile pause/reconnect. Keeps queued items and completed
+   * Received Files completely untouched, and discards partial incoming chunks.
+   */
+  handleTransientPause(reason = 'Interrupted / Failed — connection paused') {
+    this._clearRetryTimer();
+    this.cancelledCurrent = true;
+    this.sendingActive = false;
+
+    if (this.activeSendItem) {
+      this.activeSendItem.status = QUEUE_STATUS.FAILED;
+      this.activeSendItem.error = reason;
+      this.activeSendItem.file = null;
+      this.activeSendItem = null;
+    }
+
+    if (this.incomingMeta) {
+      const meta = this.incomingMeta;
+      this._clearBatchAutoAccept();
+      this._resetIncoming();
+      this.handlers.onReceiveComplete?.({
+        meta,
+        blob: null,
+        verified: false,
+        previewMime: '',
+        reason: 'Interrupted / Failed — partial data discarded during reconnect.',
+        actualHash: '',
+        expectedHash: meta.sha256,
+      });
+    }
+
+    this._emitQueue();
+    this._emitDirection();
+  }
+
   handleDisconnect() {
     this._clearRetryTimer();
     this.cancelledCurrent = true;

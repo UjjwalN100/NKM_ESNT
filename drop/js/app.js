@@ -1,8 +1,12 @@
 import {
   HARD_LIMIT_BYTES,
   RAM_WARNING_BYTES,
+  RESUME_RETRY_DELAYS_MS,
   SOFT_WARNING_BYTES,
   VIEW_STATE,
+  clearRoomSession,
+  loadRoomSession,
+  saveRoomSession,
 } from './state.js';
 import {
   buildPairingUrl,
@@ -63,6 +67,11 @@ const qrCanvas = document.getElementById('qr-canvas');
 const activeRoomCodeEl = document.getElementById('active-room-code');
 const directionPill = document.getElementById('direction-pill');
 const btnDisconnect = document.getElementById('btn-disconnect');
+const resumeBox = document.getElementById('resume-box');
+const resumeText = document.getElementById('resume-text');
+const resumeSub = document.getElementById('resume-sub');
+const btnRetryResume = document.getElementById('btn-retry-resume');
+const btnResumeLeave = document.getElementById('btn-resume-leave');
 
 // File transfer controls
 const dropZone = document.getElementById('drop-zone');
@@ -118,6 +127,10 @@ let lastRoomCode = '';
 let lastIsHost = false;
 let wakeLockSentinel = null;
 let pairingUrl = '';
+let resumeAttempt = 0;
+let resumeTimer = null;
+let resumeActive = false;
+let isExplicitLeave = false;
 let pendingWarningFiles = [];
 let idRetryCount = 0;
 let receivedCounter = 0;
@@ -324,9 +337,86 @@ function appendSnippet(direction, text) {
 // Create isolated signaling + bidirectional transfer engine
 let transfer = null;
 
+function cancelResumeTimer() {
+  if (resumeTimer) {
+    window.clearTimeout(resumeTimer);
+    resumeTimer = null;
+  }
+}
+
+function showResumeBox(title, sub, { showRetry = false } = {}) {
+  resumeText.textContent = title;
+  resumeSub.textContent = sub;
+  btnRetryResume.hidden = !showRetry;
+  resumeBox.hidden = false;
+}
+
+function hideResumeBox() {
+  resumeBox.hidden = true;
+  btnRetryResume.hidden = true;
+}
+
+function scheduleAutoResume() {
+  if (isExplicitLeave || !lastRoomCode || lastIsHost) return;
+  if (signaling.isHealthy()) {
+    resumeActive = false;
+    resumeAttempt = 0;
+    hideResumeBox();
+    return;
+  }
+
+  if (resumeAttempt >= RESUME_RETRY_DELAYS_MS.length) {
+    resumeActive = false;
+    setStatus('error', 'Paused');
+    showResumeBox(
+      'Could not resume automatically.',
+      'Check your internet connection and tap "Retry Resume", or leave the room.',
+      { showRetry: true },
+    );
+    return;
+  }
+
+  const delay = RESUME_RETRY_DELAYS_MS[resumeAttempt];
+  const attemptLabel = `${resumeAttempt + 1}/${RESUME_RETRY_DELAYS_MS.length}`;
+  resumeAttempt += 1;
+  resumeActive = true;
+
+  setStatus('connecting', 'Resuming…');
+  showResumeBox(
+    `Resuming connection… (attempt ${attemptLabel})`,
+    'Your received files and thumbnails stay safe right below.',
+    { showRetry: false },
+  );
+
+  cancelResumeTimer();
+  resumeTimer = window.setTimeout(() => {
+    resumeTimer = null;
+    if (isExplicitLeave || !lastRoomCode || signaling.isHealthy()) return;
+    try {
+      signaling.join(lastRoomCode, { isResume: true });
+    } catch {
+      scheduleAutoResume();
+    }
+  }, delay);
+}
+
+function triggerManualResume() {
+  cancelResumeTimer();
+  resumeAttempt = 0;
+  resumeActive = false;
+  if (lastIsHost && lastRoomCode) {
+    startHostSession(lastRoomCode, { isResume: true });
+  } else {
+    scheduleAutoResume();
+  }
+}
+
 const signaling = new SignalingClient({
   onReady(code) {
     activeRoomCode = code;
+    lastRoomCode = code;
+    lastIsHost = true;
+    saveRoomSession(code, true);
     pairingUrl = buildPairingUrl(code, window.location);
     pairingCodeEl.textContent = code;
     renderQrCode(qrImage, qrFallback, pairingUrl);
@@ -343,7 +433,13 @@ const signaling = new SignalingClient({
   },
   onConnected() {
     hideBanner();
+    cancelResumeTimer();
+    resumeAttempt = 0;
+    resumeActive = false;
+    isExplicitLeave = false;
+    hideResumeBox();
     lastRoomCode = activeRoomCode;
+    saveRoomSession(activeRoomCode, lastIsHost);
     activeRoomCodeEl.textContent = activeRoomCode;
     setStatus('connected', 'Connected');
     hideActiveTransferWidgets();
@@ -353,13 +449,67 @@ const signaling = new SignalingClient({
     acquireWakeLock();
   },
   onReconnecting() {
-    setStatus('connecting', 'Reconnecting…');
-    showBanner('Connection paused / Reconnecting… keep both tabs open.', 'warn');
+    setStatus('connecting', 'Resuming…');
+    showResumeBox(
+      'Connection paused / Reconnecting…',
+      'Keep both tabs open. Your received files stay safe right below.',
+      { showRetry: false },
+    );
+    showBanner('Connection paused / Reconnecting…', 'warn');
   },
   onReconnected() {
-    setStatus('connected', 'Connected');
+    cancelResumeTimer();
+    resumeAttempt = 0;
+    resumeActive = false;
+    hideResumeBox();
     hideBanner();
+    activeRoomCodeEl.textContent = activeRoomCode;
+    setStatus('connected', 'Connected');
+    showView(VIEW_STATE.CONNECTED);
     acquireWakeLock();
+    // Flush any queued outgoing files cleanly after resume
+    transfer?._processNextInQueue();
+  },
+  onPeerPaused(msg) {
+    // Host keeps the room open for 3 minutes — never wipe Received Files!
+    transfer?.handleTransientPause('Interrupted / Failed — peer paused');
+    hideActiveTransferWidgets();
+    setStatus('connecting', 'Peer paused');
+    showResumeBox(
+      msg || 'Peer paused — waiting to resume…',
+      'Room stays open for 3 minutes. Received files and thumbnails remain safe below.',
+      { showRetry: false },
+    );
+  },
+  onPauseExpired(msg) {
+    releaseWakeLock();
+    clearRoomSession();
+    transfer?.handleDisconnect();
+    hideActiveTransferWidgets();
+    hideResumeBox();
+    lastRoomCode = '';
+    showErrorState(msg || 'Room pause window expired. Session closed.');
+  },
+  onConnectionDropped(msg) {
+    transfer?.handleTransientPause('Interrupted / Failed — connection paused');
+    hideActiveTransferWidgets();
+    if (!lastIsHost && !isExplicitLeave && lastRoomCode) {
+      showView(VIEW_STATE.CONNECTED);
+      scheduleAutoResume();
+    } else {
+      showErrorState(msg || 'Connection paused.');
+    }
+  },
+  onPeerLeft(msg) {
+    // Explicit session-leave from the other peer -> end immediately with zero wait!
+    releaseWakeLock();
+    cancelResumeTimer();
+    clearRoomSession();
+    transfer?.handleDisconnect();
+    hideActiveTransferWidgets();
+    hideResumeBox();
+    lastRoomCode = '';
+    showErrorState(msg || 'The other peer left the room.');
   },
   onData(data) {
     transfer?.handleRawData(data);
@@ -371,6 +521,11 @@ const signaling = new SignalingClient({
     showErrorState(reason || 'The other peer disconnected or closed their tab.');
   },
   onError(message) {
+    if (resumeActive && !isExplicitLeave && !lastIsHost && lastRoomCode) {
+      transfer?.handleTransientPause('Interrupted / Failed — retrying connection');
+      scheduleAutoResume();
+      return;
+    }
     releaseWakeLock();
     transfer?.handleDisconnect();
     hideActiveTransferWidgets();
@@ -479,17 +634,23 @@ function showErrorState(message) {
 }
 
 function returnToIdle({ sendByeSignal = false } = {}) {
+  isExplicitLeave = true;
+  cancelResumeTimer();
+  resumeAttempt = 0;
+  resumeActive = false;
   stopQrScanner();
   releaseWakeLock();
   if (sendByeSignal) {
-    signaling.sendBye();
+    signaling.sendSessionLeave();
   }
+  clearRoomSession();
   signaling.destroy();
   transfer.reset();
   revokeAllReceivedUrls();
   receivedEntries = [];
   refreshReceivedUi();
   hideActiveTransferWidgets();
+  hideResumeBox();
   sizeWarningBox.hidden = true;
   pendingWarningFiles = [];
   snippetsList.replaceChildren();
@@ -503,39 +664,43 @@ function returnToIdle({ sendByeSignal = false } = {}) {
   showView(VIEW_STATE.IDLE);
 }
 
-function startHostSession(code = generatePairingCode()) {
+function startHostSession(code = generatePairingCode(), { isResume = false } = {}) {
   if (!isWebCryptoAvailable()) {
     showBanner(
       'Web Crypto API requires https:// or http://localhost (cannot hash files over file://).',
       true,
     );
   }
+  isExplicitLeave = false;
   activeRoomCode = code;
   lastRoomCode = code;
   lastIsHost = true;
+  saveRoomSession(code, true);
   transfer.setRole(true);
-  setStatus('connecting', 'Starting…');
+  setStatus('connecting', isResume ? 'Resuming…' : 'Starting…');
   try {
-    signaling.host(code);
+    signaling.host(code, { isResume });
   } catch (err) {
     showErrorState(err?.message || 'Could not start a room.');
   }
 }
 
-function startJoinSession(rawCode) {
+function startJoinSession(rawCode, { isResume = false } = {}) {
   stopQrScanner();
   const code = normalizeRoomCode(rawCode);
   if (code.length < 4) {
     showBanner('Please enter a valid 6-character room code.', true);
     return;
   }
+  isExplicitLeave = false;
   activeRoomCode = code;
   lastRoomCode = code;
   lastIsHost = false;
+  saveRoomSession(code, false);
   transfer.setRole(false);
-  setStatus('connecting', 'Connecting…');
+  setStatus('connecting', isResume ? 'Resuming…' : 'Connecting…');
   try {
-    signaling.join(code);
+    signaling.join(code, { isResume });
   } catch (err) {
     showErrorState(err?.message || 'Could not join the room.');
   }
@@ -583,14 +748,32 @@ window.addEventListener('beforeunload', () => {
   revokeAllReceivedUrls();
 });
 
-// Wake-up recovery when phone unlocks or user returns from Gallery/Files picker
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+// Smart wake-up recovery on tab visible, iOS bfcache pageshow, or network regained
+function handleWakeRecovery() {
+  if (isExplicitLeave || !lastRoomCode) return;
   if (!views[VIEW_STATE.CONNECTED].hidden) {
     acquireWakeLock();
-    signaling.attemptRecovery();
+    if (signaling.isHealthy()) {
+      signaling.attemptRecovery();
+    } else if (lastIsHost) {
+      signaling.attemptRecovery();
+    } else if (!resumeActive) {
+      scheduleAutoResume();
+    }
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    handleWakeRecovery();
   }
 });
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    handleWakeRecovery();
+  }
+});
+window.addEventListener('online', handleWakeRecovery);
 
 // Close any expanded inline image preview with Escape
 window.addEventListener('keydown', (e) => {
@@ -621,6 +804,8 @@ btnModeReceive.addEventListener('click', () => {
 btnSenderCancel.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
 btnReceiverCancel.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
 btnDisconnect.addEventListener('click', () => returnToIdle({ sendByeSignal: true }));
+btnResumeLeave.addEventListener('click', () => returnToIdle({ sendByeSignal: true }));
+btnRetryResume.addEventListener('click', triggerManualResume);
 btnErrorReconnect.addEventListener('click', () => {
   if (!lastRoomCode) {
     returnToIdle({ sendByeSignal: false });
@@ -628,9 +813,9 @@ btnErrorReconnect.addEventListener('click', () => {
   }
   hideBanner();
   if (lastIsHost) {
-    startHostSession(lastRoomCode);
+    startHostSession(lastRoomCode, { isResume: true });
   } else {
-    startJoinSession(lastRoomCode);
+    startJoinSession(lastRoomCode, { isResume: true });
   }
 });
 btnErrorRetry.addEventListener('click', () => returnToIdle({ sendByeSignal: false }));
@@ -803,11 +988,26 @@ textForm.addEventListener('submit', (e) => {
   }
 });
 
-// Auto-fill & join when opened via ?room=CODE link
+// Auto-fill & join when opened via ?room=CODE link, OR auto-resume from sessionStorage
 const urlParams = new URLSearchParams(window.location.search);
 const initialRoom = normalizeRoomCode(urlParams.get('room'));
 if (initialRoom.length >= 4) {
   inputRoomCode.value = initialRoom;
   showView(VIEW_STATE.RECEIVER_JOIN);
   startJoinSession(initialRoom);
+} else {
+  const savedSession = loadRoomSession();
+  if (savedSession) {
+    lastRoomCode = savedSession.roomCode;
+    lastIsHost = savedSession.isHost;
+    activeRoomCode = savedSession.roomCode;
+    activeRoomCodeEl.textContent = savedSession.roomCode;
+    if (savedSession.isHost) {
+      showView(VIEW_STATE.CONNECTED);
+      startHostSession(savedSession.roomCode, { isResume: true });
+    } else {
+      showView(VIEW_STATE.CONNECTED);
+      scheduleAutoResume();
+    }
+  }
 }

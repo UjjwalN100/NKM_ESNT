@@ -13,6 +13,11 @@ export const PREVIEW_MAX_BYTES = 25 * 1024 * 1024; // 25 MB image auto-preview R
 export const MAX_SNIPPET_LENGTH = 8000;
 export const CONNECT_TIMEOUT_MS = 20000;
 
+// v1.3.2 Auto-resume & host pause constants
+export const SESSION_STORAGE_KEY = 'nkm_drop_active_room_v1';
+export const HOST_PAUSE_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes
+export const RESUME_RETRY_DELAYS_MS = [600, 1200, 2500, 4000, 6000]; // 5 bounded attempts
+
 export const VIEW_STATE = {
   IDLE: 'idle',
   SENDER_WAIT: 'sender_wait',
@@ -31,3 +36,42 @@ export const QUEUE_STATUS = {
   FAILED: 'failed',
   CANCELLED: 'cancelled',
 };
+
+const VALID_ROOM_RE = /^[A-Z0-9]{4,8}$/;
+
+export function saveRoomSession(roomCode, isHost, storage = globalThis.sessionStorage) {
+  try {
+    const cleanCode = String(roomCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!VALID_ROOM_RE.test(cleanCode) || !storage) return false;
+    storage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ roomCode: cleanCode, isHost: Boolean(isHost), savedAt: Date.now() }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadRoomSession(storage = globalThis.sessionStorage) {
+  try {
+    if (!storage) return null;
+    const raw = storage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const roomCode = String(parsed.roomCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!VALID_ROOM_RE.test(roomCode)) return null;
+    return { roomCode, isHost: Boolean(parsed.isHost) };
+  } catch {
+    return null;
+  }
+}
+
+export function clearRoomSession(storage = globalThis.sessionStorage) {
+  try {
+    if (storage) storage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+}

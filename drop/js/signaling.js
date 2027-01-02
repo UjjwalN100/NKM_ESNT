@@ -1,4 +1,8 @@
-import { CONNECT_TIMEOUT_MS, PEER_ID_PREFIX } from './state.js';
+import {
+  CONNECT_TIMEOUT_MS,
+  HOST_PAUSE_TIMEOUT_MS,
+  PEER_ID_PREFIX,
+} from './state.js';
 
 const ICE_CONFIG = {
   iceServers: [
@@ -8,18 +12,26 @@ const ICE_CONFIG = {
 };
 
 export const HEARTBEAT_INTERVAL_MS = 5000; // 5s keep-alive ping
-export const ICE_DISCONNECT_GRACE_MS = 35000; // 35s grace window for mobile screen auto-lock / NAT blips
+export const ICE_DISCONNECT_GRACE_MS = 35000; // 35s grace window for mobile backgrounding
 
-function parseSignalingControlPacket(data) {
-  if (typeof data !== 'string' || data.length > 64) return null;
-  if (!data.includes('"ping"') && !data.includes('"pong"') && !data.includes('"bye"')) {
+export function parseSignalingControlPacket(data) {
+  if (typeof data !== 'string' || data.length > 80) return null;
+  if (
+    !data.includes('"ping"') &&
+    !data.includes('"pong"') &&
+    !data.includes('"bye"') &&
+    !data.includes('"session-leave"')
+  ) {
     return null;
   }
   try {
     const parsed = JSON.parse(data);
     if (
       parsed &&
-      (parsed.type === 'ping' || parsed.type === 'pong' || parsed.type === 'bye')
+      (parsed.type === 'ping' ||
+        parsed.type === 'pong' ||
+        parsed.type === 'bye' ||
+        parsed.type === 'session-leave')
     ) {
       return parsed.type;
     }
@@ -31,21 +43,24 @@ function parseSignalingControlPacket(data) {
 
 /**
  * Isolated signaling adapter backed by PeerJS free cloud broker.
- * Includes:
- * 1. Strict active-connection identity guards (stale events never kill a live session).
- * 2. 5s DataChannel ping/pong keep-alive heartbeat + broker auto-reconnect.
- * 3. 35s transient ICE 'disconnected' grace window for mobile screen auto-lock.
- * 4. Explicit 'bye' packet for instant clean disconnect.
- * 5. Wake-up recovery helper (peer.reconnect + pc.restartIce when supported).
+ * v1.3.2 supports:
+ * - Active-connection identity guards & clean stale connection replacement on resume.
+ * - 5s DataChannel ping/pong keep-alive heartbeat + broker auto-reconnect.
+ * - 35s transient ICE grace window + pc.restartIce() on wake.
+ * - 3-minute Host pause window (keeps room open when joiner switches to Gallery).
+ * - Explicit 'session-leave' signal for instant clean room teardown.
  */
 export class SignalingClient {
   constructor(handlers = {}) {
     this.handlers = handlers;
     this.peer = null;
     this.conn = null;
+    this.isHost = false;
+    this.hasConnectedOnce = false;
     this.connectTimer = null;
     this.heartbeatTimer = null;
     this.iceGraceTimer = null;
+    this.hostPauseTimer = null;
     this.reconnecting = false;
     this.destroyed = false;
     this.lastHeartbeatAt = 0;
@@ -80,6 +95,13 @@ export class SignalingClient {
     }
   }
 
+  _clearHostPauseTimer() {
+    if (this.hostPauseTimer) {
+      globalThis.clearTimeout(this.hostPauseTimer);
+      this.hostPauseTimer = null;
+    }
+  }
+
   _detachIceListener() {
     if (this._boundPc && this._boundIceListener) {
       try {
@@ -90,6 +112,29 @@ export class SignalingClient {
     }
     this._boundPc = null;
     this._boundIceListener = null;
+  }
+
+  _detachConnection() {
+    this._clearConnectTimer();
+    this._clearHeartbeat();
+    this._clearIceGraceTimer();
+    this._detachIceListener();
+    const oldConn = this.conn;
+    this.conn = null;
+    if (oldConn) {
+      try {
+        oldConn.close();
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+
+  isHealthy() {
+    if (this.destroyed || !this.conn || !this.conn.open) return false;
+    const ice = this.conn.peerConnection?.iceConnectionState;
+    if (!ice) return true;
+    return ice === 'connected' || ice === 'completed';
   }
 
   _startHeartbeat(conn) {
@@ -108,11 +153,29 @@ export class SignalingClient {
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  /**
-   * Called on tab/screen wake-up (visibilitychange -> 'visible').
-   * Reconnects the PeerJS signaling socket if needed and tries pc.restartIce()
-   * when ICE is transiently disconnected or failed.
-   */
+  _enterHostPause(reason) {
+    this._detachConnection();
+    this.reconnecting = true;
+    // Keep signaling socket open so joiner can reconnect to the same room code
+    try {
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+        this.peer.reconnect();
+      }
+    } catch {
+      // Ignore reconnect errors.
+    }
+
+    this._emit('onPeerPaused', reason || 'Peer paused — waiting to resume…');
+
+    if (this.hostPauseTimer) return;
+    this.hostPauseTimer = globalThis.setTimeout(() => {
+      this.hostPauseTimer = null;
+      if (this.destroyed || this.isHealthy()) return;
+      this._emit('onPauseExpired', 'Room pause window (3 min) expired. Session closed.');
+      this.destroy();
+    }, HOST_PAUSE_TIMEOUT_MS);
+  }
+
   attemptRecovery() {
     if (this.destroyed) return false;
     let attempted = false;
@@ -141,7 +204,6 @@ export class SignalingClient {
       }
     }
 
-    // Also send an immediate ping to nudge NAT mappings awake after screen unlock.
     if (this.conn && this.conn.open) {
       try {
         this.conn.send(JSON.stringify({ type: 'ping' }));
@@ -159,6 +221,7 @@ export class SignalingClient {
 
     if (state === 'connected' || state === 'completed') {
       this._clearIceGraceTimer();
+      this._clearHostPauseTimer();
       if (this.reconnecting) {
         this.reconnecting = false;
         this._emit('onReconnected');
@@ -167,7 +230,6 @@ export class SignalingClient {
     }
 
     if (state === 'disconnected' || state === 'failed') {
-      // Nudge ICE recovery immediately if supported
       const pc = conn.peerConnection;
       if (pc && typeof pc.restartIce === 'function') {
         try {
@@ -177,7 +239,7 @@ export class SignalingClient {
         }
       }
 
-      if (this.iceGraceTimer) return; // Grace timer already running
+      if (this.iceGraceTimer) return;
       this.reconnecting = true;
       this._emit('onReconnecting');
 
@@ -190,16 +252,23 @@ export class SignalingClient {
           this._emit('onReconnected');
           return;
         }
-        this._clearHeartbeat();
-        this._emit('onClose', 'Connection paused too long. Tap "Reconnect to Room" to resume.');
+        if (this.isHost && this.hasConnectedOnce) {
+          this._enterHostPause('Peer paused — waiting to resume…');
+        } else {
+          this._detachConnection();
+          this._emit('onConnectionDropped', 'Connection paused — ready to resume.');
+        }
       }, ICE_DISCONNECT_GRACE_MS);
       return;
     }
 
     if (state === 'closed') {
-      this._clearIceGraceTimer();
-      this._clearHeartbeat();
-      this._emit('onClose', 'The other peer closed the room.');
+      if (this.isHost && this.hasConnectedOnce) {
+        this._enterHostPause('Peer paused — waiting to resume…');
+      } else {
+        this._detachConnection();
+        this._emit('onConnectionDropped', 'Connection paused — ready to resume.');
+      }
     }
   }
 
@@ -224,39 +293,50 @@ export class SignalingClient {
     });
   }
 
-  _attachConnection(conn) {
-    // Reject extra incoming/duplicate connections while one is active or connecting
+  _attachConnection(conn, { replaceExisting = false } = {}) {
     if (this.conn && this.conn !== conn) {
-      try {
-        conn.close();
-      } catch {
-        // Ignore close errors.
+      if (!replaceExisting) {
+        try {
+          conn.close();
+        } catch {
+          // Ignore close errors.
+        }
+        return false;
       }
-      return false;
+      // Cleanly detach/close stale previous DataConnection so duplicate handlers never fire
+      this._detachConnection();
     }
 
     this.conn = conn;
     this.reconnecting = false;
     this._clearConnectTimer();
     this._clearIceGraceTimer();
+    this._clearHostPauseTimer();
     this._clearHeartbeat();
     this._detachIceListener();
 
     this.connectTimer = globalThis.setTimeout(() => {
       if (this.conn !== conn) return;
       if (!conn.open) {
-        this._emit(
-          'onError',
-          'Connection timed out. A strict firewall or symmetric NAT may be blocking direct P2P.',
-        );
-        this.destroy();
+        if (this.isHost && this.hasConnectedOnce) {
+          this._enterHostPause('Peer paused — waiting to resume…');
+        } else {
+          this._detachConnection();
+          this._emit(
+            'onError',
+            'Connection timed out. A strict firewall or symmetric NAT may be blocking direct P2P.',
+          );
+        }
       }
     }, CONNECT_TIMEOUT_MS);
 
     conn.on('open', () => {
       if (this.conn !== conn) return;
+      const wasResume = this.hasConnectedOnce;
+      this.hasConnectedOnce = true;
       this._clearConnectTimer();
       this._clearIceGraceTimer();
+      this._clearHostPauseTimer();
       this.reconnecting = false;
       this._startHeartbeat(conn);
 
@@ -267,7 +347,11 @@ export class SignalingClient {
         pc.addEventListener('iceconnectionstatechange', this._boundIceListener);
       }
 
-      this._emit('onConnected', conn);
+      if (wasResume) {
+        this._emit('onReconnected');
+      } else {
+        this._emit('onConnected', conn);
+      }
     });
 
     conn.on('iceStateChanged', (state) => {
@@ -297,12 +381,10 @@ export class SignalingClient {
         }
         return;
       }
-      if (ctrl === 'bye') {
-        this._clearConnectTimer();
-        this._clearHeartbeat();
-        this._clearIceGraceTimer();
-        this._detachIceListener();
-        this._emit('onClose', 'The other peer left the room.');
+      if (ctrl === 'session-leave' || ctrl === 'bye') {
+        this._clearHostPauseTimer();
+        this._detachConnection();
+        this._emit('onPeerLeft', 'The other peer left the room.');
         return;
       }
 
@@ -311,43 +393,45 @@ export class SignalingClient {
 
     conn.on('close', () => {
       if (this.conn !== conn) return;
-      this._clearConnectTimer();
-      this._clearHeartbeat();
-      this._clearIceGraceTimer();
-      this._detachIceListener();
-      this._emit('onClose', 'The other peer disconnected or closed their tab.');
+      if (this.isHost && this.hasConnectedOnce) {
+        this._enterHostPause('Peer paused — waiting to resume…');
+      } else {
+        this._detachConnection();
+        this._emit('onConnectionDropped', 'Connection paused — ready to resume.');
+      }
     });
 
     conn.on('error', () => {
       if (this.conn !== conn) return;
-      this._clearConnectTimer();
-      this._clearHeartbeat();
-      this._clearIceGraceTimer();
-      this._detachIceListener();
-      this._emit('onError', 'Peer connection error. Tap "Reconnect to Room" to try again.');
+      if (this.isHost && this.hasConnectedOnce) {
+        this._enterHostPause('Peer paused — waiting to resume…');
+      } else {
+        this._detachConnection();
+        this._emit('onError', 'Peer connection error. Tap "Retry Resume" to reconnect.');
+      }
     });
 
     return true;
   }
 
-  /**
-   * Sends an explicit graceful disconnect signal before tearing down the socket.
-   */
-  sendBye() {
+  sendSessionLeave() {
     if (!this.conn || !this.conn.open) return;
     try {
-      this.conn.send(JSON.stringify({ type: 'bye' }));
+      this.conn.send(JSON.stringify({ type: 'session-leave' }));
     } catch {
       // Ignore send errors during teardown.
     }
   }
 
-  /**
-   * Host: registers roomCode on the broker and waits for a peer to connect.
-   */
-  host(roomCode) {
+  sendBye() {
+    this.sendSessionLeave();
+  }
+
+  host(roomCode, { isResume = false } = {}) {
     this.destroy();
     this.destroyed = false;
+    this.isHost = true;
+    this.hasConnectedOnce = Boolean(isResume);
     this._ensurePeerLib();
 
     const fullId = `${PEER_ID_PREFIX}${roomCode}`;
@@ -358,12 +442,18 @@ export class SignalingClient {
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
-      this._emit('onReady', roomCode);
+      if (isResume) {
+        this._enterHostPause('Waiting for peer to resume…');
+      } else {
+        this._emit('onReady', roomCode);
+      }
     });
 
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
-      if (this.conn && this.conn !== conn) {
+      // On host pause/resume, replace any stale previous connection cleanly!
+      const canReplace = this.hasConnectedOnce && (!this.isHealthy() || this.reconnecting);
+      if (this.conn && this.conn !== conn && !canReplace) {
         try {
           conn.close();
         } catch {
@@ -371,7 +461,7 @@ export class SignalingClient {
         }
         return;
       }
-      this._attachConnection(conn);
+      this._attachConnection(conn, { replaceExisting: canReplace });
     });
 
     peer.on('error', (err) => {
@@ -392,12 +482,11 @@ export class SignalingClient {
     });
   }
 
-  /**
-   * Joiner: connects directly to the host's registered roomCode.
-   */
-  join(roomCode) {
+  join(roomCode, { isResume = false } = {}) {
     this.destroy();
     this.destroyed = false;
+    this.isHost = false;
+    this.hasConnectedOnce = Boolean(isResume);
     this._ensurePeerLib();
 
     const peer = new window.Peer(undefined, { config: ICE_CONFIG });
@@ -409,7 +498,7 @@ export class SignalingClient {
       if (this.peer !== peer) return;
       const targetId = `${PEER_ID_PREFIX}${roomCode}`;
       const conn = peer.connect(targetId, { reliable: true, serialization: 'raw' });
-      this._attachConnection(conn);
+      this._attachConnection(conn, { replaceExisting: true });
     });
 
     peer.on('error', (err) => {
@@ -447,21 +536,13 @@ export class SignalingClient {
   destroy() {
     this.destroyed = true;
     this.reconnecting = false;
-    this._clearConnectTimer();
-    this._clearHeartbeat();
-    this._clearIceGraceTimer();
-    this._detachIceListener();
-    try {
-      if (this.conn) this.conn.close();
-    } catch {
-      // Ignore close errors.
-    }
+    this._clearHostPauseTimer();
+    this._detachConnection();
     try {
       if (this.peer) this.peer.destroy();
     } catch {
       // Ignore destroy errors.
     }
-    this.conn = null;
     this.peer = null;
   }
 }
