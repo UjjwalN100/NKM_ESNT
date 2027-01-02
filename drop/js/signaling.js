@@ -6,13 +6,37 @@ import {
 
 const ICE_CONFIG = {
   iceServers: [
+    { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
   ],
 };
 
 export const HEARTBEAT_INTERVAL_MS = 5000; // 5s keep-alive ping
 export const ICE_DISCONNECT_GRACE_MS = 35000; // 35s grace window for mobile backgrounding
+
+function isDebugEnabled() {
+  try {
+    const search = globalThis.location?.search || '';
+    if (new URLSearchParams(search).get('debug') === '1') return true;
+    return globalThis.localStorage?.getItem('nkm_drop_debug') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lightweight privacy-safe timing logger gated behind ?debug=1 or localStorage.nkm_drop_debug='1'.
+ * NEVER logs raw IPs, SDPs, room file data, or user text.
+ */
+export function createDebugLogger() {
+  const startMs = Date.now();
+  return function debugLog(event, detail = '') {
+    if (!isDebugEnabled()) return;
+    const elapsed = Date.now() - startMs;
+    const suffix = detail ? ` ${detail}` : '';
+    console.info(`[NKM-DROP +${elapsed}ms] ${event}${suffix}`);
+  };
+}
 
 export function parseSignalingControlPacket(data) {
   if (typeof data !== 'string' || data.length > 80) return null;
@@ -63,9 +87,12 @@ export class SignalingClient {
     this.hostPauseTimer = null;
     this.reconnecting = false;
     this.destroyed = false;
+    this.connecting = false;
     this.lastHeartbeatAt = 0;
     this._boundIceListener = null;
+    this._boundIceGatheringListener = null;
     this._boundPc = null;
+    this._log = createDebugLogger();
   }
 
   _emit(name, payload) {
@@ -103,15 +130,52 @@ export class SignalingClient {
   }
 
   _detachIceListener() {
-    if (this._boundPc && this._boundIceListener) {
-      try {
-        this._boundPc.removeEventListener('iceconnectionstatechange', this._boundIceListener);
-      } catch {
-        // Ignore cleanup errors.
+    if (this._boundPc) {
+      if (this._boundIceListener) {
+        try {
+          this._boundPc.removeEventListener('iceconnectionstatechange', this._boundIceListener);
+        } catch {
+          // Ignore cleanup errors.
+        }
+      }
+      if (this._boundIceGatheringListener) {
+        try {
+          this._boundPc.removeEventListener('icegatheringstatechange', this._boundIceGatheringListener);
+        } catch {
+          // Ignore cleanup errors.
+        }
       }
     }
     this._boundPc = null;
     this._boundIceListener = null;
+    this._boundIceGatheringListener = null;
+  }
+
+  /**
+   * Logs ONLY the winning ICE candidate type (host | srflx | relay).
+   * Never logs raw IP addresses, ports, or SDP content.
+   */
+  async _logWinningCandidateType(pc) {
+    if (!isDebugEnabled() || !pc || typeof pc.getStats !== 'function') return;
+    try {
+      const stats = await pc.getStats();
+      let selectedPair = null;
+      const candidates = new Map();
+      stats.forEach((report) => {
+        if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+          candidates.set(report.id, report.candidateType || 'unknown');
+        } else if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+          if (report.nominated || !selectedPair) selectedPair = report;
+        }
+      });
+      if (selectedPair) {
+        const localType = candidates.get(selectedPair.localCandidateId) || 'unknown';
+        const remoteType = candidates.get(selectedPair.remoteCandidateId) || 'unknown';
+        this._log('ice:winning-pair', `local=${localType} remote=${remoteType}`);
+      }
+    } catch {
+      // Ignore stats errors on older browsers.
+    }
   }
 
   _detachConnection() {
@@ -135,6 +199,16 @@ export class SignalingClient {
     const ice = this.conn.peerConnection?.iceConnectionState;
     if (!ice) return true;
     return ice === 'connected' || ice === 'completed';
+  }
+
+  isConnecting() {
+    if (this.destroyed) return false;
+    if (this.connecting) return true;
+    if (this.conn && !this.conn.open) return true;
+    if (this.peer && !this.peer.open && !this.peer.destroyed && !this.peer.disconnected) {
+      return true;
+    }
+    return false;
   }
 
   _startHeartbeat(conn) {
@@ -218,10 +292,12 @@ export class SignalingClient {
 
   _handleIceState(conn, state) {
     if (this.destroyed || this.conn !== conn) return;
+    this._log('ice:connection-state', state);
 
     if (state === 'connected' || state === 'completed') {
       this._clearIceGraceTimer();
       this._clearHostPauseTimer();
+      this._logWinningCandidateType(conn.peerConnection);
       if (this.reconnecting) {
         this.reconnecting = false;
         this._emit('onReconnected');
@@ -308,6 +384,7 @@ export class SignalingClient {
     }
 
     this.conn = conn;
+    this.connecting = true;
     this.reconnecting = false;
     this._clearConnectTimer();
     this._clearIceGraceTimer();
@@ -315,9 +392,22 @@ export class SignalingClient {
     this._clearHeartbeat();
     this._detachIceListener();
 
+    // Attach ICE gathering & connection listeners early so startup transitions are captured
+    const initialPc = conn.peerConnection;
+    if (initialPc && typeof initialPc.addEventListener === 'function') {
+      this._boundPc = initialPc;
+      this._boundIceListener = () => this._handleIceState(conn, initialPc.iceConnectionState);
+      this._boundIceGatheringListener = () =>
+        this._log('ice:gathering-state', initialPc.iceGatheringState);
+      initialPc.addEventListener('iceconnectionstatechange', this._boundIceListener);
+      initialPc.addEventListener('icegatheringstatechange', this._boundIceGatheringListener);
+    }
+
     this.connectTimer = globalThis.setTimeout(() => {
       if (this.conn !== conn) return;
       if (!conn.open) {
+        this.connecting = false;
+        this._log('error:connect-timeout', `${CONNECT_TIMEOUT_MS}ms`);
         if (this.isHost && this.hasConnectedOnce) {
           this._enterHostPause('Peer paused — waiting to resume…');
         } else {
@@ -332,6 +422,8 @@ export class SignalingClient {
 
     conn.on('open', () => {
       if (this.conn !== conn) return;
+      this.connecting = false;
+      this._log('conn:open', this.isHost ? 'role=host' : 'role=joiner');
       const wasResume = this.hasConnectedOnce;
       this.hasConnectedOnce = true;
       this._clearConnectTimer();
@@ -341,11 +433,16 @@ export class SignalingClient {
       this._startHeartbeat(conn);
 
       const pc = conn.peerConnection;
-      if (pc && typeof pc.addEventListener === 'function') {
+      if (pc && pc !== this._boundPc && typeof pc.addEventListener === 'function') {
+        this._detachIceListener();
         this._boundPc = pc;
         this._boundIceListener = () => this._handleIceState(conn, pc.iceConnectionState);
+        this._boundIceGatheringListener = () =>
+          this._log('ice:gathering-state', pc.iceGatheringState);
         pc.addEventListener('iceconnectionstatechange', this._boundIceListener);
+        pc.addEventListener('icegatheringstatechange', this._boundIceGatheringListener);
       }
+      this._logWinningCandidateType(pc);
 
       if (wasResume) {
         this._emit('onReconnected');
@@ -431,7 +528,10 @@ export class SignalingClient {
     this.destroy();
     this.destroyed = false;
     this.isHost = true;
+    this.connecting = true;
     this.hasConnectedOnce = Boolean(isResume);
+    this._log = createDebugLogger();
+    this._log('host:start', `resume=${Boolean(isResume)}`);
     this._ensurePeerLib();
 
     const fullId = `${PEER_ID_PREFIX}${roomCode}`;
@@ -442,6 +542,8 @@ export class SignalingClient {
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
+      this.connecting = false;
+      this._log('broker:open', 'role=host');
       if (isResume) {
         this._enterHostPause('Waiting for peer to resume…');
       } else {
@@ -451,9 +553,11 @@ export class SignalingClient {
 
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
+      this._log('peer:incoming-connection');
       // On host pause/resume, replace any stale previous connection cleanly!
       const canReplace = this.hasConnectedOnce && (!this.isHealthy() || this.reconnecting);
       if (this.conn && this.conn !== conn && !canReplace) {
+        this._log('peer:rejected-duplicate-connection');
         try {
           conn.close();
         } catch {
@@ -466,8 +570,10 @@ export class SignalingClient {
 
     peer.on('error', (err) => {
       if (this.peer !== peer) return;
+      this.connecting = false;
       this._clearConnectTimer();
       const type = err?.type || '';
+      this._log('peer:error', `type=${type || 'unknown'}`);
       if (type === 'unavailable-id') {
         this._emit('onIdTaken');
       } else if (type === 'network' || type === 'server-error' || type === 'socket-error') {
@@ -486,7 +592,10 @@ export class SignalingClient {
     this.destroy();
     this.destroyed = false;
     this.isHost = false;
+    this.connecting = true;
     this.hasConnectedOnce = Boolean(isResume);
+    this._log = createDebugLogger();
+    this._log('join:start', `resume=${Boolean(isResume)}`);
     this._ensurePeerLib();
 
     const peer = new window.Peer(undefined, { config: ICE_CONFIG });
@@ -496,6 +605,7 @@ export class SignalingClient {
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
+      this._log('broker:open', 'role=joiner');
       const targetId = `${PEER_ID_PREFIX}${roomCode}`;
       const conn = peer.connect(targetId, { reliable: true, serialization: 'raw' });
       this._attachConnection(conn, { replaceExisting: true });
@@ -503,8 +613,10 @@ export class SignalingClient {
 
     peer.on('error', (err) => {
       if (this.peer !== peer) return;
+      this.connecting = false;
       this._clearConnectTimer();
       const type = err?.type || '';
+      this._log('peer:error', `type=${type || 'unknown'}`);
       if (type === 'peer-unavailable') {
         this._emit('onError', 'Code not found or host already left. Double-check the code.');
       } else if (type === 'network' || type === 'server-error' || type === 'socket-error') {
@@ -540,6 +652,7 @@ export class SignalingClient {
 
   destroy() {
     this.destroyed = true;
+    this.connecting = false;
     this.reconnecting = false;
     this._clearHostPauseTimer();
     this._detachConnection();

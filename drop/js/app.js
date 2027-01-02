@@ -799,15 +799,16 @@ window.addEventListener('beforeunload', () => {
 // Smart wake-up recovery on tab visible, iOS bfcache pageshow, or network regained
 function handleWakeRecovery() {
   if (isExplicitLeave || !lastRoomCode) return;
-  if (!views[VIEW_STATE.CONNECTED].hidden) {
-    acquireWakeLock();
-    if (signaling.isHealthy()) {
-      signaling.attemptRecovery();
-    } else if (lastIsHost) {
-      signaling.attemptRecovery();
-    } else if (!resumeActive) {
-      scheduleAutoResume();
-    }
+  if (views[VIEW_STATE.CONNECTED].hidden) return;
+  acquireWakeLock();
+  // Never kill an in-flight PeerJS open or WebRTC handshake!
+  if (signaling.isConnecting()) return;
+  if (signaling.isHealthy()) {
+    signaling.attemptRecovery();
+  } else if (lastIsHost) {
+    signaling.attemptRecovery();
+  } else if (!resumeActive) {
+    scheduleAutoResume();
   }
 }
 
@@ -1040,6 +1041,8 @@ textForm.addEventListener('submit', (e) => {
 const urlParams = new URLSearchParams(window.location.search);
 const initialRoom = normalizeRoomCode(urlParams.get('room'));
 if (initialRoom.length >= 4) {
+  // Always clear stale sessionStorage so an old room never hijacks a fresh QR scan
+  clearRoomSession();
   inputRoomCode.value = initialRoom;
   showView(VIEW_STATE.RECEIVER_JOIN);
   startJoinSession(initialRoom);
